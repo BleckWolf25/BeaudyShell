@@ -2,7 +2,7 @@
 
 > **Version:** 1.0.0-draft  
 > **Status:** Architecture & Product Spec  
-> **Tagline:** A Windows-first, host-agnostic Meta-Shell and GPU cockpit built in Rust.
+> **Tagline:** A Windows-first, Linux & MacOS later, host-agnostic Meta-Shell and GPU cockpit built in Rust.
 
 ---
 
