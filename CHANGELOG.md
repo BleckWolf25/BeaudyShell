@@ -1,28 +1,29 @@
 # Change Log
 
-All notable changes to the **BeaudyShell** project will be documented in this file.
-Format follows [Keep a Changelog](http://keepachangelog.com/), versioning follows
-[Semantic Versioning](https://semver.org/).
+All notable changes to this project will be documented in this file.
 
 ---
 
 ## [Unreleased]
 
-## [0.2.1] - 2026-07-24
+## [0.2.1] - 24/07/2026
 
 ### Added
+
 - **Native `clear` & `cls` Built-in Support**: Added built-in screen clearing commands (`clear` and `cls`) to clear terminal view cleanly without depending on external host binaries.
 - **Auto-completion & Highlighting for `clear`/`cls`**: Registered `clear` and `cls` in built-in arrays, autocompletion suggestion engine, and cyan syntax highlighter.
 
 ### Fixed
+
 - **PTY Master Handle Deadlock & Timeout Guard**: Resolved a bug in `beaudy-router` where output threads could hang on process exit. Replaced blocking reader thread `join()` with a 200ms channel timeout and added a 15-second process timeout guard to prevent infinite test hangs during CI runs.
 - **Non-Interactive Windows Subshell Execution**: Added `-NoProfile` and `-NonInteractive` flags when spawning `powershell.exe` / `pwsh` subshells on Windows to prevent PTY input locks in automated tests and non-interactive shell environments.
 - **Graceful Subprocess Error Recovery**: Handled shell spawn failures safely to output `beaudy: command not found or shell error: ...` with exit code `127` instead of crashing the REPL loop.
 - **Raw-Mode Line Ending Normalization**: Converted isolated `\n` line breaks in subprocess output to `\r\n` to maintain clean terminal formatting under crossterm raw mode.
 
-## [0.2.0] - 2026-07-23
+## [0.2.0] - 23/07/2026
 
 ### Added
+
 - **Signal & Exit Handling**:
   - `Ctrl+C` clears current input prompt instead of terminating shell process.
   - `Ctrl+D` on an empty prompt cleanly exits BeaudyShell.
@@ -51,14 +52,16 @@ Format follows [Keep a Changelog](http://keepachangelog.com/), versioning follow
   - 14 executable documentation tests (`Doc-tests`) across `beaudy-a11y`, `beaudy-builtins`, and `beaudy-router`. Total: 92 tests passing.
 - **Build Automation**: Added `make dev` target to `Makefile`.
 
-## [0.1.1], 2026-07-16
+## [0.1.1], 16/07/2026
 
 ### Fixed
+
 - Fixed workflow permissions and action versions in CI and Release configurations.
 
-## [0.1.0], 2026-07-16
+## [0.1.0], 16/07/2026
 
 ### Added
+
 - **Interactive REPL** with full raw-mode keystroke handling (crossterm).
 - **Syntax highlighting**, cyan for builtins, green for known commands, red for unknown.
 - **Inline autocomplete** suggestions shown in grey; accepted with `→` or `End`.
@@ -83,11 +86,3 @@ Format follows [Keep a Changelog](http://keepachangelog.com/), versioning follow
   - `release.yml`, cross-platform binary release (Linux x86_64 + aarch64, Windows x86_64) with SHA-256 checksums, triggered by `v*.*.*` tags.
 - **`install.sh`**, one-line Unix installer with OS/arch detection and checksum verification.
 - **`Makefile`** targets: `setup`, `build`, `release`, `run`, `test`, `lint`, `fmt`, `fmt-check`, `clean`, `package`.
-
-### Workspace crates
-| Crate             | Role                                                            |
-|-------------------|-----------------------------------------------------------------|
-| `beaudy-entry`    | REPL entry point, input loop, syntax highlighting, autocomplete |
-| `beaudy-router`   | Command routing, `cd` interception, PTY subprocess management   |
-| `beaudy-builtins` | `bls` and `bhelp` implementations                               |
-| `beaudy-a11y`     | OSC 133 marker generation                                       |
