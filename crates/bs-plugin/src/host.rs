@@ -7,7 +7,7 @@
 //! @summary Sandboxed `Extism` host loading local `.wasm` modules with strict isolation.
 //!
 //! @since 13/12/2026
-
+//! @updated 14/12/2026
 // ---------- IMPORTS
 use std::path::Path;
 use std::time::Duration;

@@ -7,7 +7,7 @@
 //! @summary `JSON` ABI contracts and sandbox resource limits for `BeaudyShell` plugins.
 //!
 //! @since 13/12/2026
-
+//! @updated 14/12/2026
 // ---------- IMPORTS
 use serde::{Deserialize, Serialize};
 

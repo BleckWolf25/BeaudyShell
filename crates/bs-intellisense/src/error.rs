@@ -7,7 +7,7 @@
 //! @summary Typed error definitions for `bs-intellisense`.
 //!
 //! @since 13/12/2026
-
+//! @updated 14/12/2026
 // ---------- IMPORTS
 use thiserror::Error;
 

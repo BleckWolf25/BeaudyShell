@@ -7,7 +7,7 @@
 //! @summary Bidirectional `C:\ <-> /mnt/c/` and `\\wsl.localhost` path translator.
 //!
 //! @since 13/12/2026
-
+//! @updated 14/12/2026
 // ---------- IMPORTS
 use crate::types::BackendTarget;
 

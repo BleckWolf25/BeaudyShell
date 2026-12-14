@@ -7,7 +7,7 @@
 //! @summary `WGSL` shaders for instanced UI panels, hairlines, and glyph atlas quads.
 //!
 //! @since 13/12/2026
-
+//! @updated 14/12/2026
 // ---------- CONSTANTS
 /// Instanced solid rectangle shader supporting crisp `1px` hairline borders and card surfaces.
 pub const RECT_WGSL: &str = r"

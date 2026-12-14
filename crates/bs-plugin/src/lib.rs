@@ -7,7 +7,7 @@
 //! @summary Sandboxed `Extism` (`Wasmtime`) plugin host for prompts and block renderers.
 //!
 //! @since 13/12/2026
-
+//! @updated 14/12/2026
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![deny(rustdoc::broken_intra_doc_links)]

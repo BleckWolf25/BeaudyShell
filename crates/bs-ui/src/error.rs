@@ -7,7 +7,7 @@
 //! @summary Typed error definitions for `bs-ui`.
 //!
 //! @since 13/12/2026
-
+//! @updated 14/12/2026
 // ---------- IMPORTS
 use bs_core::CoreError;
 use bs_intellisense::IntellisenseError;

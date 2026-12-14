@@ -7,7 +7,7 @@
 //! @summary Parallel `AccessKit` semantic UI tree with `250ms` streaming log debounce.
 //!
 //! @since 13/12/2026
-
+//! @updated 14/12/2026
 // ---------- IMPORTS
 use accesskit::{Live, Node, NodeId, Rect, Role, TreeId, TreeInfo, TreeUpdate};
 use bs_core::{CommandBlock, CommandStatus};
