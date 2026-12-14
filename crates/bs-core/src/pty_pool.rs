@@ -1,17 +1,18 @@
 //! @file `pty_pool.rs`
 //!
-//! @version 0.2.1
+//! @version 0.3.1
 //! @author `BleckWolf25`
 //! @license MIT
 //!
 //! @summary Persistent `ConPTY`/`PTY` backend pool driving `pwsh`, `wsl`, `cmd`, and `bash`.
 //!
 //! @since 13/12/2026
-//! @updated 13/12/2026
+//! @updated 14/12/2026
 
 // ---------- IMPORTS
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -22,19 +23,20 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use crate::error::CoreError;
 use crate::osc::{TerminalEvent, VtStreamParser};
 use crate::types::BackendTarget;
+use crate::wrapper::{session_init_command, wrap_command_with_markers};
 
 // ---------- CONSTANTS
-/// Read buffer chunk size for PTY output threads.
+/// Read buffer chunk size for `PTY` output threads.
 const PTY_READ_BUF_BYTES: usize = 8192;
 
 /// Monotonic command sequence number embedded into sentinel wrappers.
 static NEXT_CMD_SEQ: AtomicU64 = AtomicU64::new(1);
 
 // ---------- TYPES
-/// Callback invoked by background PTY reader threads to wake the UI event loop.
+/// Callback invoked by background `PTY` reader threads to wake the UI event loop.
 pub type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 
-/// PTY viewport dimensions in terminal character cells.
+/// `PTY` viewport dimensions in terminal character cells.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PtySizeSpec {
     /// Visible terminal row count.
@@ -76,16 +78,22 @@ pub trait BackendDriver {
     /// Returns [`CoreError`] when spawning or writing to the backend fails.
     fn send_command(&mut self, backend: &BackendTarget, command: &str) -> Result<(), CoreError>;
 
-    /// Forwards raw keystroke bytes directly to an active alternate-screen TUI.
+    /// Sends an interrupt (`Ctrl+C` / `ETX`) byte to an active `backend` session.
+    ///
+    /// # Errors
+    /// Returns [`CoreError`] when writing to an active session fails.
+    fn interrupt(&mut self, backend: &BackendTarget) -> Result<(), CoreError>;
+
+    /// Forwards raw keystroke bytes directly to an active alternate-screen `TUI`.
     ///
     /// # Errors
     /// Returns [`CoreError`] when the target backend is not active or write fails.
     fn send_raw_bytes(&mut self, backend: &BackendTarget, bytes: &[u8]) -> Result<(), CoreError>;
 
-    /// Propagates window cell size changes across all active PTY handles.
+    /// Propagates window cell size changes across all active `PTY` handles.
     ///
     /// # Errors
-    /// Returns [`CoreError`] if resizing any active PTY fails.
+    /// Returns [`CoreError`] if resizing any active `PTY` fails.
     fn resize(&mut self, size: PtySizeSpec) -> Result<(), CoreError>;
 
     /// Non-blocking poll for the next [`BackendEvent`].
@@ -98,14 +106,32 @@ pub trait BackendDriver {
 /// Handle to one persistent shell session managed by [`PortablePtyPool`].
 struct BackendSession {
     master: Box<dyn MasterPty + Send>,
-    /// Shared with the reader thread so it can answer terminal queries (DSR/CPR).
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     _reader_thread: JoinHandle<()>,
+}
+
+/// Parameters moved into the background `PTY` reader thread.
+struct ReaderThreadArgs {
+    backend: BackendTarget,
+    reader: Box<dyn Read + Send>,
+    event_tx: Sender<BackendEvent>,
+    wake_hook: Option<WakeCallback>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+}
+
+/// Spawn context passed to [`spawn_backend_session`].
+struct SpawnArgs<'a> {
+    backend: &'a BackendTarget,
+    size: PtySizeSpec,
+    cwd: &'a Path,
+    event_tx: Sender<BackendEvent>,
+    wake_hook: Option<WakeCallback>,
 }
 
 /// Production [`BackendDriver`] backed by `portable-pty` (`ConPTY` on Windows, `PTY` on Unix).
 pub struct PortablePtyPool {
     size: PtySizeSpec,
+    spawn_cwd: PathBuf,
     sessions: HashMap<BackendTarget, BackendSession>,
     event_tx: Sender<BackendEvent>,
     event_rx: Receiver<BackendEvent>,
@@ -114,12 +140,14 @@ pub struct PortablePtyPool {
 
 // ---------- METHODS
 impl PortablePtyPool {
-    /// Creates an empty [`PortablePtyPool`]; shells spawn lazily so startup stays under `60ms`.
+    /// Creates an empty [`PortablePtyPool`]; shells spawn lazily in the host current directory.
     #[must_use]
     pub fn new(size: PtySizeSpec) -> Self {
         let (event_tx, event_rx) = mpsc::channel();
+        let spawn_cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self {
             size,
+            spawn_cwd,
             sessions: HashMap::new(),
             event_tx,
             event_rx,
@@ -127,12 +155,19 @@ impl PortablePtyPool {
         }
     }
 
-    /// Creates a [`PortablePtyPool`] that invokes `wake_hook` whenever PTY output arrives.
+    /// Creates a [`PortablePtyPool`] that invokes `wake_hook` whenever `PTY` output arrives.
     #[must_use]
     pub fn with_wake_hook(size: PtySizeSpec, wake_hook: WakeCallback) -> Self {
         let mut pool = Self::new(size);
         pool.wake_hook = Some(wake_hook);
         pool
+    }
+
+    /// Updates the working directory used when lazily spawning subsequent backend sessions.
+    pub fn set_spawn_cwd(&mut self, cwd: PathBuf) {
+        if cwd.is_dir() {
+            self.spawn_cwd = cwd;
+        }
     }
 
     /// Ensures a persistent shell session exists for `backend`, spawning it if absent.
@@ -141,12 +176,13 @@ impl PortablePtyPool {
         backend: &BackendTarget,
     ) -> Result<&mut BackendSession, CoreError> {
         if !self.sessions.contains_key(backend) {
-            let session = spawn_backend_session(
+            let session = spawn_backend_session(SpawnArgs {
                 backend,
-                self.size,
-                self.event_tx.clone(),
-                self.wake_hook.clone(),
-            )?;
+                size: self.size,
+                cwd: &self.spawn_cwd,
+                event_tx: self.event_tx.clone(),
+                wake_hook: self.wake_hook.clone(),
+            })?;
             self.sessions.insert(backend.clone(), session);
         }
         self.sessions
@@ -179,6 +215,23 @@ impl BackendDriver for PortablePtyPool {
             .map_err(|_| CoreError::ChannelClosed)?;
         writer
             .write_all(wrapped.as_bytes())
+            .and_then(|()| writer.flush())
+            .map_err(|err| CoreError::PtyIo {
+                backend: backend.stable_id(),
+                reason: err.to_string(),
+            })
+    }
+
+    fn interrupt(&mut self, backend: &BackendTarget) -> Result<(), CoreError> {
+        let Some(session) = self.sessions.get(backend) else {
+            return Ok(());
+        };
+        let mut writer = session
+            .writer
+            .lock()
+            .map_err(|_| CoreError::ChannelClosed)?;
+        writer
+            .write_all(&[0x03])
             .and_then(|()| writer.flush())
             .map_err(|err| CoreError::PtyIo {
                 backend: backend.stable_id(),
@@ -222,7 +275,12 @@ impl BackendDriver for PortablePtyPool {
     }
 
     fn try_recv_event(&mut self) -> Option<BackendEvent> {
-        self.event_rx.try_recv().ok()
+        let event = self.event_rx.try_recv().ok()?;
+        // Drop dead sessions immediately so the next command spawns a fresh shell.
+        if let BackendEvent::Exited { ref backend, .. } = event {
+            self.sessions.remove(backend);
+        }
+        Some(event)
     }
 
     fn shutdown(&mut self) {
@@ -237,17 +295,13 @@ impl BackendDriver for PortablePtyPool {
 
 // ---------- FUNCTIONS
 /// Spawns one persistent `ConPTY`/`PTY` child shell and starts its non-blocking reader thread.
-fn spawn_backend_session(
-    backend: &BackendTarget,
-    size: PtySizeSpec,
-    event_tx: Sender<BackendEvent>,
-    wake_hook: Option<WakeCallback>,
-) -> Result<BackendSession, CoreError> {
+fn spawn_backend_session(args: SpawnArgs<'_>) -> Result<BackendSession, CoreError> {
+    let backend = args.backend;
     let pty_system = native_pty_system();
     let pair = pty_system
         .openpty(PtySize {
-            rows: size.rows,
-            cols: size.cols,
+            rows: args.size.rows,
+            cols: args.size.cols,
             pixel_width: 0,
             pixel_height: 0,
         })
@@ -256,7 +310,7 @@ fn spawn_backend_session(
             reason: err.to_string(),
         })?;
 
-    let cmd = build_shell_command(backend);
+    let cmd = build_shell_command(backend, args.cwd);
     let _child = pair
         .slave
         .spawn_command(cmd)
@@ -281,20 +335,24 @@ fn spawn_backend_session(
         }
     })?));
 
-    let backend_clone = backend.clone();
+    if let Some(init_cmd) = session_init_command(backend)
+        && let Ok(mut w) = writer.lock()
+    {
+        let _ = w.write_all(init_cmd.as_bytes());
+        let _ = w.flush();
+    }
+
     let thread_name = format!("bs-pty-{}", backend.stable_id());
-    let reader_writer = Arc::clone(&writer);
+    let reader_args = ReaderThreadArgs {
+        backend: backend.clone(),
+        reader,
+        event_tx: args.event_tx,
+        wake_hook: args.wake_hook,
+        writer: Arc::clone(&writer),
+    };
     let reader_thread = thread::Builder::new()
         .name(thread_name)
-        .spawn(move || {
-            run_pty_reader_loop(
-                backend_clone,
-                reader,
-                &event_tx,
-                wake_hook.as_ref(),
-                &reader_writer,
-            );
-        })
+        .spawn(move || run_pty_reader_loop(reader_args))
         .map_err(|err| CoreError::Io {
             context: "spawning PTY reader thread",
             source: err,
@@ -308,30 +366,23 @@ fn spawn_backend_session(
 }
 
 /// Continuously reads raw bytes from `reader`, parses events, and wakes the UI thread.
-#[allow(clippy::too_many_arguments)]
-fn run_pty_reader_loop(
-    backend: BackendTarget,
-    mut reader: Box<dyn Read + Send>,
-    event_tx: &Sender<BackendEvent>,
-    wake_hook: Option<&WakeCallback>,
-    writer: &Mutex<Box<dyn Write + Send>>,
-) {
-    let _ = event_tx.send(BackendEvent::Ready {
-        backend: backend.clone(),
+fn run_pty_reader_loop(mut args: ReaderThreadArgs) {
+    let _ = args.event_tx.send(BackendEvent::Ready {
+        backend: args.backend.clone(),
     });
-    notify_wake(wake_hook);
+    notify_wake(args.wake_hook.as_ref());
 
     let mut parser = VtStreamParser::new();
     let mut buf = [0_u8; PTY_READ_BUF_BYTES];
 
     loop {
-        match reader.read(&mut buf) {
+        match args.reader.read(&mut buf) {
             Ok(0) => {
-                let _ = event_tx.send(BackendEvent::Exited {
-                    backend,
+                let _ = args.event_tx.send(BackendEvent::Exited {
+                    backend: args.backend,
                     reason: String::from("EOF"),
                 });
-                notify_wake(wake_hook);
+                notify_wake(args.wake_hook.as_ref());
                 break;
             }
             Ok(n) => {
@@ -341,27 +392,27 @@ fn run_pty_reader_loop(
                         // ConPTY stalls all output until its `CSI 6n` handshake is
                         // answered with a cursor-position report.
                         if matches!(event, TerminalEvent::CursorPositionRequested)
-                            && let Ok(mut w) = writer.lock()
+                            && let Ok(mut w) = args.writer.lock()
                         {
                             let _ = w.write_all(b"\x1b[1;1R");
                             let _ = w.flush();
                         }
                     }
                     if !events.is_empty() {
-                        let _ = event_tx.send(BackendEvent::Output {
-                            backend: backend.clone(),
+                        let _ = args.event_tx.send(BackendEvent::Output {
+                            backend: args.backend.clone(),
                             events,
                         });
-                        notify_wake(wake_hook);
+                        notify_wake(args.wake_hook.as_ref());
                     }
                 }
             }
             Err(err) => {
-                let _ = event_tx.send(BackendEvent::Exited {
-                    backend,
+                let _ = args.event_tx.send(BackendEvent::Exited {
+                    backend: args.backend,
                     reason: err.to_string(),
                 });
-                notify_wake(wake_hook);
+                notify_wake(args.wake_hook.as_ref());
                 break;
             }
         }
@@ -390,84 +441,35 @@ fn resolve_pwsh_executable() -> &'static str {
     }
 }
 
-/// Builds the OS shell launch [`CommandBuilder`] for `backend`.
-fn build_shell_command(backend: &BackendTarget) -> CommandBuilder {
-    match backend {
+/// Builds the OS shell launch [`CommandBuilder`] for `backend` rooted at `cwd`.
+fn build_shell_command(backend: &BackendTarget, cwd: &Path) -> CommandBuilder {
+    let mut cmd = match backend {
         BackendTarget::Pwsh => {
-            let mut cmd = CommandBuilder::new(resolve_pwsh_executable());
-            cmd.args(["-NoLogo", "-NoProfile"]);
-            cmd
+            let mut c = CommandBuilder::new(resolve_pwsh_executable());
+            c.args(["-NoLogo", "-NoProfile"]);
+            c
         }
         BackendTarget::Wsl { distro } => {
-            let mut cmd = CommandBuilder::new("wsl.exe");
+            let mut c = CommandBuilder::new("wsl.exe");
+            c.env("WSL_UTF8", "1");
             if !distro.is_empty() && !distro.eq_ignore_ascii_case("default") {
-                cmd.args(["-d", distro]);
+                c.args(["-d", distro]);
             }
-            cmd
+            c
         }
         BackendTarget::Cmd => {
-            let mut cmd = CommandBuilder::new("cmd.exe");
-            cmd.arg("/Q");
-            cmd
+            let mut c = CommandBuilder::new("cmd.exe");
+            c.arg("/Q");
+            c
         }
         BackendTarget::Bash => {
-            let mut cmd = CommandBuilder::new("bash");
-            cmd.args(["--noprofile", "--norc"]);
-            cmd
+            let mut c = CommandBuilder::new("bash");
+            c.args(["--noprofile", "--norc"]);
+            c
         }
+    };
+    if cwd.is_dir() {
+        cmd.cwd(cwd);
     }
-}
-
-/// Wraps a command with ConPTY-safe runtime-constructed `__BSC:` and `__BSD:` markers.
-///
-/// The marker prefix is constructed dynamically (`[char]67`, `\x43`, `%_bs%`) so PTY
-/// stdin echoes do not falsely trigger start/end detection.
-#[must_use]
-pub fn wrap_command_with_markers(backend: &BackendTarget, command: &str, seq: u64) -> String {
-    let clean = command.trim_end_matches(['\r', '\n']);
-    match backend {
-        BackendTarget::Pwsh => format!(
-            "Write-Host \"__BS$([char]67):{seq}__\"; \
-             $global:LASTEXITCODE = 0; {clean}; \
-             $bsEc = if ($LASTEXITCODE) {{ $LASTEXITCODE }} elseif ($?) {{ 0 }} else {{ 1 }}; \
-             Write-Host \"\"; \
-             Write-Host \"__BS$([char]68):{seq}:${{bsEc}}:$($PWD.Path)__\"\r\n"
-        ),
-        BackendTarget::Cmd => format!(
-            "set _bsc=C&& set _bsd=D&& call echo __BS%_bsc%:{seq}__&& \
-             {clean} && call echo.&& call echo __BS%_bsd%:{seq}:%ERRORLEVEL%:%CD%__\r\n"
-        ),
-        BackendTarget::Wsl { .. } | BackendTarget::Bash => format!(
-            "printf '__BS\\x43:{seq}__\\n'; {clean}; \
-             printf '\\n__BS\\x44:{seq}:%d:%s__\\n' \"$?\" \"$PWD\"\n"
-        ),
-    }
-}
-
-/// Backward-compatible alias calling [`wrap_command_with_markers`] with sequence `1`.
-#[must_use]
-pub fn wrap_command_with_osc133(backend: &BackendTarget, command: &str) -> String {
-    wrap_command_with_markers(backend, command, 1)
-}
-
-// ---------- TESTS
-#[cfg(test)]
-mod tests {
-    use super::{BackendTarget, wrap_command_with_markers};
-
-    // HAPPY PATH
-    #[test]
-    fn wraps_commands_without_literal_marker_in_stdin_echo() {
-        let bash_cmd = wrap_command_with_markers(&BackendTarget::Bash, "cargo test", 7);
-        assert!(!bash_cmd.contains("__BSC:"));
-        assert!(!bash_cmd.contains("__BSD:"));
-        assert!(bash_cmd.contains(r"\x43:7__"));
-        assert!(bash_cmd.contains("cargo test"));
-
-        let pwsh_cmd = wrap_command_with_markers(&BackendTarget::Pwsh, "Get-Location", 9);
-        assert!(!pwsh_cmd.contains("__BSC:"));
-        assert!(!pwsh_cmd.contains("__BSD:"));
-        assert!(pwsh_cmd.contains("[char]67):9__"));
-        assert!(pwsh_cmd.contains("${bsEc}"));
-    }
+    cmd
 }

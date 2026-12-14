@@ -1,6 +1,6 @@
 //! @file `pty_probe.rs`
 //!
-//! @summary Dogfood probe: spawns the real ConPTY backend, runs a command,
+//! @summary Dogfood probe: spawns the real `ConPTY` backend, runs a command,
 //!          and prints every parsed `TerminalEvent` to stdout.
 
 use bs_core::{
@@ -20,8 +20,11 @@ fn main() {
     };
     println!("backend: {}", backend.stable_id());
 
-    pool.send_command(&backend, "echo probe-marker-123")
-        .expect("dispatch failed");
+    if let Err(e) = pool.send_command(&backend, "echo probe-marker-123") {
+        eprintln!("dispatch failed: {e}");
+        pool.shutdown();
+        return;
+    }
 
     let start = Instant::now();
     let mut got_exit = false;
@@ -30,14 +33,14 @@ fn main() {
             match event {
                 BackendEvent::Output { backend: b, events } => {
                     for e in events {
-                        println!("[{:?}] {:?}", b, e);
+                        println!("[{b:?}] {e:?}");
                         if matches!(e, TerminalEvent::CommandFinished { .. }) {
                             got_exit = true;
                         }
                     }
                 }
                 BackendEvent::Exited { backend: b, reason } => {
-                    println!("[{:?}] EXITED: {}", b, reason);
+                    println!("[{b:?}] EXITED: {reason}");
                     got_exit = true;
                 }
                 other => println!("other: {other:?}"),

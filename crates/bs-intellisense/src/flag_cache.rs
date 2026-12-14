@@ -1,19 +1,20 @@
 //! @file `flag_cache.rs`
 //!
-//! @version 0.1.0
+//! @version 0.2.0
 //! @author `BleckWolf25`
 //! @license MIT
 //!
 //! @summary Local `--help` flag parser and curated Argument Lens summary cache.
 //!
 //! @since 13/12/2026
+//! @updated 14/12/2026
 
 // ---------- IMPORTS
 use std::collections::HashMap;
 use std::process::Command;
 
 // ---------- TYPES
-/// Concise summary for a single CLI flag displayed in the Argument Lens popover.
+/// Concise summary for a single `CLI` flag displayed in the Argument Lens popover.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FlagEntry {
     /// Flag token (e.g. `"-x"`, `"--extract"`, `"--rebase"`).
@@ -75,12 +76,63 @@ impl FlagCache {
                 FlagEntry::new("-p", "Target a specific workspace package"),
             ],
         );
+        cache.insert_entries(
+            "ls",
+            vec![
+                FlagEntry::new("-a", "Include entries starting with ."),
+                FlagEntry::new("-l", "Use a long listing format"),
+                FlagEntry::new("-h", "Print human-readable sizes"),
+                FlagEntry::new("-R", "List subdirectories recursively"),
+            ],
+        );
+        cache.insert_entries(
+            "grep",
+            vec![
+                FlagEntry::new("-r", "Read all files under each directory recursively"),
+                FlagEntry::new("-n", "Prefix each line with its line number"),
+                FlagEntry::new("-i", "Ignore case distinctions in patterns"),
+                FlagEntry::new("-E", "Interpret patterns as extended regular expressions"),
+            ],
+        );
+        cache.insert_entries(
+            "rg",
+            vec![
+                FlagEntry::new("-i", "Case-insensitive search"),
+                FlagEntry::new("--files", "Print each file that would be searched"),
+                FlagEntry::new("-t", "Only search files matching TYPE"),
+                FlagEntry::new("-n", "Show line numbers"),
+            ],
+        );
+        cache.insert_entries(
+            "docker",
+            vec![
+                FlagEntry::new("-d", "Run container in background and print container ID"),
+                FlagEntry::new("-it", "Allocate a pseudo-TTY and keep STDIN open"),
+                FlagEntry::new("--rm", "Automatically remove the container when it exits"),
+                FlagEntry::new("-p", "Publish container port(s) to the host"),
+            ],
+        );
+        cache.insert_entries(
+            "curl",
+            vec![
+                FlagEntry::new("-X", "Specify HTTP request method"),
+                FlagEntry::new("-H", "Pass custom header(s) to server"),
+                FlagEntry::new("-L", "Follow HTTP redirects"),
+                FlagEntry::new("-s", "Silent or quiet mode"),
+            ],
+        );
         cache
     }
 
     /// Inserts or replaces cached flag descriptions for `command`.
     pub fn insert_entries(&mut self, command: impl Into<String>, entries: Vec<FlagEntry>) {
         self.by_command.insert(command.into(), entries);
+    }
+
+    /// Returns `true` when `command` already has cached entries.
+    #[must_use]
+    pub fn contains_command(&self, command: &str) -> bool {
+        self.by_command.contains_key(command)
     }
 
     /// Looks up cached flags for `command` matching `partial_flag`, bounded by `limit`.

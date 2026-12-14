@@ -1,12 +1,13 @@
 //! @file `highlighter.rs`
 //!
-//! @version 0.1.0
+//! @version 0.2.0
 //! @author `BleckWolf25`
 //! @license MIT
 //!
 //! @summary `Tree-sitter` Bash/`PowerShell` AST syntax analyzer, safety guardrails, and pills.
 //!
 //! @since 13/12/2026
+//! @updated 14/12/2026
 
 // ---------- IMPORTS
 use std::ops::Range;
@@ -18,7 +19,26 @@ use tree_sitter::{Node, Parser};
 use crate::error::IntellisenseError;
 
 // ---------- CONSTANTS
-/// POSIX commands that trigger `[Route to WSL2 Ubuntu (Ctrl+Enter)]` inside Windows shells.
+/// Built-in commands highlighted as [`TokenKind::Builtin`].
+const SHELL_BUILTINS: &[&str] = &[
+    "alias",
+    "cd",
+    "clear",
+    "cls",
+    "echo",
+    "exit",
+    "export",
+    "Get-ChildItem",
+    "Get-Content",
+    "Get-Location",
+    "printf",
+    "Set-Location",
+    "source",
+    "unalias",
+    "Write-Host",
+];
+
+/// POSIX commands that trigger `[Route to WSL2 (Ctrl+Enter)]` inside Windows shells.
 const LINUX_ONLY_COMMANDS: &[&str] = &[
     "apt",
     "apt-get",
@@ -314,6 +334,9 @@ fn classify_leaf_node(node: Node<'_>, text: &str, cwd: &Path) -> (TokenKind, Tok
         return (TokenKind::Variable, TokenWarning::None);
     }
     if parent_kind == "command_name" || kind_name == "command_name" {
+        if SHELL_BUILTINS.iter().any(|b| b.eq_ignore_ascii_case(text)) {
+            return (TokenKind::Builtin, TokenWarning::None);
+        }
         return (TokenKind::Command, TokenWarning::None);
     }
     if text.starts_with('-') && text.len() > 1 {
@@ -410,7 +433,7 @@ fn evaluate_routing_pill(input: &str, active: &BackendTarget) -> Option<RoutingS
         let translated_command = translate_command_paths(trimmed, active, &target);
         return Some(RoutingSuggestion {
             target,
-            label: String::from("↪ Route to WSL2 Ubuntu (Ctrl+Enter)"),
+            label: String::from("Route to WSL2 (Ctrl+Enter)"),
             translated_command,
         });
     }
@@ -420,7 +443,7 @@ fn evaluate_routing_pill(input: &str, active: &BackendTarget) -> Option<RoutingS
         let translated_command = translate_command_paths(trimmed, active, &target);
         return Some(RoutingSuggestion {
             target,
-            label: String::from("↪ Route to PowerShell (Ctrl+Enter)"),
+            label: String::from("Route to PowerShell (Ctrl+Enter)"),
             translated_command,
         });
     }
@@ -489,7 +512,7 @@ mod tests {
             cursor_byte: 18,
         });
         let pill = routed.routing.ok_or("expected WSL routing suggestion")?;
-        assert!(pill.label.contains("WSL2 Ubuntu"));
+        assert!(pill.label.contains("WSL2"));
 
         let flag = analyzer.analyze(&AnalyzeRequest {
             input: "tar -x",

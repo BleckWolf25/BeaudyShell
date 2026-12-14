@@ -1,12 +1,13 @@
 //! @file `history.rs`
 //!
-//! @version 0.1.0
+//! @version 0.2.0
 //! @author `BleckWolf25`
 //! @license MIT
 //!
 //! @summary `SQLite` `WAL` + `FTS5` persistent command block store (`docs/SPEC.md` section 3).
 //!
 //! @since 13/12/2026
+//! @updated 14/12/2026
 
 // ---------- IMPORTS
 use std::path::{Path, PathBuf};
@@ -240,6 +241,27 @@ impl HistoryStore {
         }
     }
 
+    /// Returns up to `limit` distinct recent commands ordered newest-first for `Up`/`Down` cycling.
+    ///
+    /// # Errors
+    /// Returns [`IntellisenseError::Database`] if the query fails.
+    pub fn recent_commands(&self, limit: usize) -> Result<Vec<String>, IntellisenseError> {
+        let limit_i64 = i64::try_from(limit).unwrap_or(200);
+        let mut stmt = self.conn.prepare(
+            "SELECT command_text
+             FROM command_blocks
+             GROUP BY command_text
+             ORDER BY MAX(id) DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit_i64], |row| row.get(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     /// Returns the most recent `limit` recorded command blocks.
     ///
     /// # Errors
@@ -279,7 +301,7 @@ fn map_history_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
     })
 }
 
-/// Truncates `text` cleanly at a UTF-8 character boundary within `max_bytes`.
+/// Truncates `text` cleanly at a `UTF-8` character boundary within `max_bytes`.
 fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
     if text.len() <= max_bytes {
         return text;
@@ -303,7 +325,7 @@ fn sanitize_fts_query(query: &str) -> String {
         .join(" ")
 }
 
-/// Escapes SQL `LIKE` wildcards (`%`, `_`, `\`).
+/// Escapes `SQL` `LIKE` wildcards (`%`, `_`, `\`).
 fn escape_like(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
@@ -342,6 +364,9 @@ mod tests {
 
         let ghost = store.ghost_suggestion("cargo ch", Some("wsl:ubuntu"))?;
         assert_eq!(ghost.as_deref(), Some("cargo check --workspace"));
+
+        let recent = store.recent_commands(10)?;
+        assert_eq!(recent, vec![String::from("cargo check --workspace")]);
         Ok(())
     }
 }

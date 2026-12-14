@@ -1,15 +1,16 @@
 //! @file `theme.rs`
 //!
-//! @version 0.1.0
+//! @version 0.2.0
 //! @author `BleckWolf25`
 //! @license MIT
 //!
-//! @summary Tactile Hardware Console color tokens and typography constants.
+//! @summary Tactile Hardware Console color tokens, `ANSI` palette, and typography constants.
 //!
 //! @since 13/12/2026
+//! @updated 14/12/2026
 
 // ---------- IMPORTS
-use bs_core::{BackendTarget, CommandStatus};
+use bs_core::{AnsiColor, BackendTarget, CommandStatus};
 use bs_intellisense::{RiskLevel, TokenKind, TokenWarning};
 
 // ---------- CONSTANTS
@@ -18,6 +19,9 @@ pub const VOID: ColorRgba = ColorRgba::rgb(0x0D, 0x0F, 0x12);
 
 /// Active Command Block card and prompt dock surface (`#15181E`).
 pub const SURFACE: ColorRgba = ColorRgba::rgb(0x15, 0x18, 0x1E);
+
+/// Slightly raised header bar strip inside cards and top bar (`#191D25`).
+pub const HEADER_STRIP: ColorRgba = ColorRgba::rgb(0x19, 0x1D, 0x25);
 
 /// Hover states, inline flag lens, and pinned watcher dock (`#1E222B`).
 pub const ELEVATED: ColorRgba = ColorRgba::rgb(0x1E, 0x22, 0x2B);
@@ -31,7 +35,7 @@ pub const INK_PRIMARY: ColorRgba = ColorRgba::rgb(0xEC, 0xEF, 0xF4);
 /// Ghost autocompletions, timestamps, and secondary metadata (`#7B8496`).
 pub const INK_MUTED: ColorRgba = ColorRgba::rgb(0x7B, 0x84, 0x96);
 
-/// Exit code `0`, valid binary path, active WSL/Linux backend badge (`#34D399`).
+/// Exit code `0`, valid binary path, active `WSL`/Linux backend badge (`#34D399`).
 pub const PHOSPHOR: ColorRgba = ColorRgba::rgb(0x34, 0xD3, 0x99);
 
 /// Windows native backend badge (`pwsh` / `cmd`), active cursor & focus (`#60A5FA`).
@@ -42,6 +46,12 @@ pub const AMBER: ColorRgba = ColorRgba::rgb(0xF5, 0x9E, 0x0B);
 
 /// Destructive command guard and fatal `stderr` badge (`#F43F5E`).
 pub const CRIMSON: ColorRgba = ColorRgba::rgb(0xF4, 0x3F, 0x5E);
+
+/// Scrollbar track fill (`#111419`).
+pub const SCROLLBAR_TRACK: ColorRgba = ColorRgba::rgb(0x11, 0x14, 0x19);
+
+/// Scrollbar thumb fill (`#3B4354`).
+pub const SCROLLBAR_THUMB: ColorRgba = ColorRgba::rgb(0x3B, 0x43, 0x54);
 
 /// Primary monospace font family preference.
 pub const PRIMARY_FONT_FAMILY: &str = "JetBrains Mono";
@@ -64,6 +74,9 @@ pub const METADATA_FONT_SIZE: f32 = 11.0;
 /// Block metadata header line-height.
 pub const METADATA_LINE_HEIGHT: f32 = 16.0;
 
+/// Top cockpit bar height in logical pixels.
+pub const TOP_BAR_HEIGHT: f32 = 38.0;
+
 /// Width of the left backend/guardrail strip on the prompt cockpit (`2px`).
 pub const PROMPT_ACCENT_PX: f32 = 2.0;
 
@@ -74,7 +87,7 @@ pub const TELEMETRY_DOCK_WIDTH: f32 = 340.0;
 pub const HAIRLINE_PX: f32 = 1.0;
 
 // ---------- TYPES
-/// Calibrated RGBA color token with sRGB-to-linear conversion for `wgpu`.
+/// Calibrated `RGBA` color token with `sRGB`-to-linear conversion for `wgpu`.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ColorRgba {
     /// Red channel (`0..=255`).
@@ -89,7 +102,7 @@ pub struct ColorRgba {
 
 // ---------- METHODS
 impl ColorRgba {
-    /// Constructs an opaque sRGB color token.
+    /// Constructs an opaque `sRGB` color token.
     #[must_use]
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 255 }
@@ -101,7 +114,7 @@ impl ColorRgba {
         Self { a, ..self }
     }
 
-    /// Converts sRGB channels to normalized linear `[f32; 4]` for `wgpu` sRGB targets.
+    /// Converts `sRGB` channels to normalized linear `[f32; 4]` for `wgpu` `sRGB` targets.
     #[must_use]
     pub fn to_linear_f32(self) -> [f32; 4] {
         [
@@ -118,14 +131,14 @@ impl ColorRgba {
         cosmic_text::Color::rgba(self.r, self.g, self.b, self.a)
     }
 
-    /// Computes relative luminance according to WCAG 2.1.
+    /// Computes relative luminance according to `WCAG 2.1`.
     #[must_use]
     pub fn relative_luminance(self) -> f32 {
         let lin = self.to_linear_f32();
         0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
     }
 
-    /// Computes WCAG 2.1 contrast ratio against `other`.
+    /// Computes `WCAG 2.1` contrast ratio against `other`.
     #[must_use]
     pub fn contrast_ratio(self, other: Self) -> f32 {
         let l1 = self.relative_luminance();
@@ -180,7 +193,23 @@ pub const fn span_color(kind: TokenKind, warning: TokenWarning) -> ColorRgba {
     }
 }
 
-/// Converts one 8-bit sRGB channel to linear `[0.0, 1.0]`.
+/// Maps 16-color `ANSI` `SGR` codes to harmonious Tactile Hardware Console colors.
+#[must_use]
+pub const fn ansi_color_to_rgba(color: AnsiColor) -> ColorRgba {
+    match color {
+        AnsiColor::Black => INK_MUTED,
+        AnsiColor::Red | AnsiColor::BrightRed => CRIMSON,
+        AnsiColor::Green | AnsiColor::BrightGreen => PHOSPHOR,
+        AnsiColor::Yellow | AnsiColor::BrightYellow => AMBER,
+        AnsiColor::Blue | AnsiColor::BrightBlue => COBALT,
+        AnsiColor::Magenta | AnsiColor::BrightMagenta => ColorRgba::rgb(0xC0, 0x84, 0xFC),
+        AnsiColor::Cyan | AnsiColor::BrightCyan => ColorRgba::rgb(0x38, 0xBD, 0xF8),
+        AnsiColor::BrightBlack => ColorRgba::rgb(0x64, 0x6D, 0x7E),
+        _ => INK_PRIMARY,
+    }
+}
+
+/// Converts one 8-bit `sRGB` channel to linear `[0.0, 1.0]`.
 fn srgb_channel_to_linear(channel: u8) -> f32 {
     let s = f32::from(channel) / 255.0;
     if s <= 0.04045 {

@@ -1,12 +1,13 @@
 //! @file `main.rs`
 //!
-//! @version 0.1.0
+//! @version 0.1.1
 //! @author `BleckWolf25`
 //! @license MIT
 //!
 //! @summary Binary entrypoint for `BeaudyShell` desktop GPU cockpit.
 //!
 //! @since 13/12/2026
+//! @updated 14/12/2026
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -19,7 +20,10 @@ use tracing_subscriber::EnvFilter;
 // ---------- FUNCTIONS
 /// Initializes structured `tracing` diagnostics and launches the `BeaudyShell` UI.
 fn main() -> anyhow::Result<()> {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // Silence noisy third-party fontdb system-font scans and Vulkan loader probes by default;
+    // setting `RUST_LOG` overrides this filter.
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info,fontdb=error,wgpu_hal=error,wgpu_core=warn"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
     if std::env::args().any(|arg| arg == "--version") {

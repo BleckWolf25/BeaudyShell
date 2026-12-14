@@ -1,16 +1,17 @@
 //! @file `types.rs`
 //!
-//! @version 0.2.0
+//! @version 0.3.0
 //! @author `BleckWolf25`
 //! @license MIT
 //!
-//! @summary Domain newtypes, backend targets, clock trait, and `CommandBlock` model.
+//! @summary Domain newtypes, backend targets, `ANSI` styles, clock trait, and `CommandBlock` model.
 //!
 //! @since 13/12/2026
-//! @updated 13/12/2026
+//! @updated 14/12/2026
 
 // ---------- IMPORTS
 use std::num::NonZeroU64;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -66,6 +67,62 @@ pub enum CommandStatus {
     },
 }
 
+/// Standard 16-color `ANSI` palette indices parsed from `CSI ... m` `SGR` sequences.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
+#[non_exhaustive]
+pub enum AnsiColor {
+    /// Standard black (`30`).
+    Black,
+    /// Standard red (`31`).
+    Red,
+    /// Standard green (`32`).
+    Green,
+    /// Standard yellow (`33`).
+    Yellow,
+    /// Standard blue (`34`).
+    Blue,
+    /// Standard magenta (`35`).
+    Magenta,
+    /// Standard cyan (`36`).
+    Cyan,
+    /// Standard white (`37`).
+    White,
+    /// Bright black / dark gray (`90`).
+    BrightBlack,
+    /// Bright red (`91`).
+    BrightRed,
+    /// Bright green (`92`).
+    BrightGreen,
+    /// Bright yellow (`93`).
+    BrightYellow,
+    /// Bright blue (`94`).
+    BrightBlue,
+    /// Bright magenta (`95`).
+    BrightMagenta,
+    /// Bright cyan (`96`).
+    BrightCyan,
+    /// Bright white (`97`).
+    BrightWhite,
+}
+
+/// Minimal `SGR` text styling extracted from terminal output streams.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Deserialize, Serialize)]
+pub struct AnsiStyle {
+    /// Foreground palette color when overridden from the default ink.
+    pub fg: Option<AnsiColor>,
+    /// Bold emphasis flag (`CSI 1m`).
+    pub bold: bool,
+}
+
+/// Byte range within [`CommandBlock::output`] carrying an [`AnsiStyle`].
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub struct OutputStyleSpan {
+    /// `UTF-8` byte range inside `output`.
+    pub range: Range<usize>,
+    /// Terminal style active across `range`.
+    pub style: AnsiStyle,
+}
+
 /// Time source abstraction so block duration logic stays deterministic in tests.
 pub trait Clock: Send + Sync {
     /// Returns current Unix timestamp in milliseconds.
@@ -97,8 +154,11 @@ pub struct CommandBlock {
     pub git_branch: Option<String>,
     /// User-entered command text.
     pub command_text: String,
-    /// Streamed output buffer.
+    /// Streamed plain-text output buffer.
     pub output: String,
+    /// Non-overlapping `ANSI` color spans referencing byte offsets in `output`.
+    #[serde(default)]
+    pub style_spans: Vec<OutputStyleSpan>,
     /// Execution lifecycle status.
     pub status: CommandStatus,
     /// Start timestamp in Unix milliseconds.
@@ -107,6 +167,9 @@ pub struct CommandBlock {
     pub duration_ms: u64,
     /// Whether the block is pinned to the Telemetry Dock (`Ctrl+P`).
     pub pinned: bool,
+    /// Whether long output is expanded beyond the inline preview cap (`Ctrl+E`).
+    #[serde(default)]
+    pub expanded: bool,
 }
 
 // ---------- METHODS
@@ -173,6 +236,23 @@ impl BackendTarget {
             Self::Pwsh
         } else {
             Self::Bash
+        }
+    }
+
+    /// Returns the ordered list of selectable backends for the current host OS.
+    #[must_use]
+    pub fn all_for_host() -> Vec<Self> {
+        if cfg!(windows) {
+            vec![
+                Self::Pwsh,
+                Self::Wsl {
+                    distro: String::from("default"),
+                },
+                Self::Cmd,
+                Self::Bash,
+            ]
+        } else {
+            vec![Self::Bash, Self::Pwsh]
         }
     }
 
@@ -282,16 +362,39 @@ impl CommandBlock {
             git_branch: None,
             command_text,
             output: String::new(),
+            style_spans: Vec::new(),
             status: CommandStatus::Running,
             started_at_ms: 0,
             duration_ms: 0,
             pinned: false,
+            expanded: false,
         }
     }
 
-    /// Appends normalized output text to the block buffer.
+    /// Appends normalized plain-text output to the block buffer.
     pub fn append_output(&mut self, chunk: &str) {
         self.output.push_str(chunk);
+    }
+
+    /// Appends output text and tracks non-default `ANSI` style spans across byte offsets.
+    pub fn append_styled_output(&mut self, chunk: &str, style: AnsiStyle) {
+        let start = self.output.len();
+        self.output.push_str(chunk);
+        let end = self.output.len();
+        if style == AnsiStyle::default() || start >= end {
+            return;
+        }
+        if let Some(last) = self.style_spans.last_mut()
+            && last.style == style
+            && last.range.end == start
+        {
+            last.range.end = end;
+            return;
+        }
+        self.style_spans.push(OutputStyleSpan {
+            range: start..end,
+            style,
+        });
     }
 
     /// Marks the block finished with `exit_code` and computes elapsed duration.
@@ -359,11 +462,13 @@ pub fn detect_git_branch(cwd: &Path) -> Option<String> {
 // ---------- TESTS
 #[cfg(test)]
 mod tests {
-    use super::{BackendTarget, BlockIdGenerator, CoreError, SessionId};
+    use super::{
+        AnsiColor, AnsiStyle, BackendTarget, BlockIdGenerator, CommandBlock, CoreError, SessionId,
+    };
 
     // HAPPY PATH
     #[test]
-    fn parses_backend_prefixes_and_tracks_duration() {
+    fn parses_backend_prefixes_and_coalesces_ansi_spans() -> Result<(), CoreError> {
         let parsed = BackendTarget::parse_prefix("wsl: ls -la");
         assert_eq!(
             parsed,
@@ -378,6 +483,18 @@ mod tests {
         let gen_ids = BlockIdGenerator::new();
         let id = gen_ids.next_id();
         assert_eq!(id.get(), 1);
+
+        let session = SessionId::try_new("s1")?;
+        let mut block = CommandBlock::new(id, session, BackendTarget::Bash, String::from("ls"));
+        let style = AnsiStyle {
+            fg: Some(AnsiColor::Green),
+            bold: true,
+        };
+        block.append_styled_output("src", style);
+        block.append_styled_output(" target", style);
+        assert_eq!(block.style_spans.len(), 1);
+        assert_eq!(block.style_spans[0].range, 0..10);
+        Ok(())
     }
 
     // ERRORS

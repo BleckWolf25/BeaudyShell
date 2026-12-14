@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="BeaudyShell Logo">
+  <!-- Outer chamfered anodized chassis -->
+  <polygon
+    points="86,24 426,24 488,86 488,426 426,488 86,488 24,426 24,86"
+    fill="#0D0F12"
+    stroke="#3E4656"
+    stroke-width="5"
+    stroke-linejoin="miter" />
+
+  <!-- Inner recessed hardware deck -->
+  <polygon
+    points="92,46 420,46 466,92 466,420 420,466 92,466 46,420 46,92"
+    fill="#15181E"
+    stroke="#272D38"
+    stroke-width="2"
+    stroke-linejoin="miter" />
+
+  <!-- Bezel alignment ticks -->
+  <g stroke="#3E4656" stroke-width="3" stroke-linecap="round">
+    <line x1="104" y1="62" x2="136" y2="62" />
+    <line x1="376" y1="62" x2="408" y2="62" />
+    <line x1="104" y1="450" x2="136" y2="450" />
+    <line x1="376" y1="450" x2="408" y2="450" />
+  </g>
+
+  <!-- Dual-bus left input rails (Cobalt = pwsh, Phosphor = wsl/bash) -->
+  <rect x="110" y="128" width="14" height="114" fill="#60A5FA" />
+  <rect x="110" y="270" width="14" height="114" fill="#34D399" />
+
+  <!-- Machined aluminum left spine of the 'B' -->
+  <polygon
+    points="156,114 202,114 202,398 156,398 144,386 144,126"
+    fill="#ECEFF4" />
+
+  <!-- Upper Cobalt routing chamber -->
+  <path
+    fill="#60A5FA"
+    fill-rule="evenodd"
+    d="M214,114 H340 L380,154 V206 L344,242 H214 Z M248,150 V206 H322 L340,188 V168 L322,150 Z" />
+
+  <!-- Lower Phosphor routing chamber -->
+  <path
+    fill="#34D399"
+    fill-rule="evenodd"
+    d="M214,270 H358 L400,312 V356 L358,398 H214 Z M248,306 V362 H340 L360,342 V326 L340,306 Z" />
+
+  <!-- Center selector bridge & Amber lock key -->
+  <polygon points="202,246 288,246 298,256 288,266 202,266" fill="#ECEFF4" />
+  <rect x="240" y="250" width="20" height="12" fill="#F59E0B" />
+
+  <!-- Top-right active hardware status LED -->
+  <circle cx="406" cy="114" r="10" fill="#34D399" />
+</svg>
