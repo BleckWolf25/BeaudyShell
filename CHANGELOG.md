@@ -6,6 +6,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Workspace Architecture Reboot (`1.0.0-draft`)**: Restructured BeaudyShell into four workspace crates (`bs-core`, `bs-intellisense`, `bs-plugin`, `bs-ui`) aligned with `docs/SPEC.md` and `design.md`.
+- **Developer Tooling & House Style**: Added `Cargo.toml` workspace lints, `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, `deny.toml`, CI workflow, PR checklist, and updated `.vscode/shared.code-snippets` to use `//!` inner-doc headers.
+
+### Added
+
+- **`bs-core`**: Persistent `portable-pty` backend pool (`pwsh`, `wsl`, `cmd`, `bash`), `vte`-based `OSC 133`/`OSC 9;9`/`CSI ?1049` parser, bidirectional `C:\ <-> /mnt/c/` command path bridge, and `Clock` abstraction.
+- **`bs-intellisense`**: `Tree-sitter` Bash and PowerShell live AST syntax analyzer, `--bs-crimson` destructive command guardrails, `--bs-amber` missing path checks, `SQLite` `WAL` + `FTS5` command block history store, and `--help` Argument Lens flag cache.
+- **`bs-plugin`**: Sandboxed `Extism` WebAssembly plugin host with host-disallowed isolation, memory caps, and timeouts.
+- **`bs-ui`**: `wgpu` + `cosmic-text` Tactile Hardware Console renderer, Telemetry Dock layout engine, `AccessKit` semantic tree with `250ms` stream debounce, and `beaudyshell` desktop binary.
+
 ## [0.2.1] - 24/07/2026
 
 ### Added

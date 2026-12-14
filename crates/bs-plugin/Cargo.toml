@@ -1,0 +1,30 @@
+# @file Cargo.toml
+#
+# @version 0.1.0
+# @author `BleckWolf25`
+# @license MIT
+#
+# @summary Sandboxed Extism/Wasmtime plugin host crate manifest.
+#
+# @since 13/12/2026
+#
+# ---------- CONFIGURATION
+
+[package]
+name = "bs-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Sandboxed Extism/Wasmtime host for custom BeaudyShell prompts and block renderers."
+
+[dependencies]
+extism.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

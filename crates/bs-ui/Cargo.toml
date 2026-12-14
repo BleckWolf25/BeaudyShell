@@ -1,0 +1,45 @@
+# @file Cargo.toml
+#
+# @version 0.1.0
+# @author `BleckWolf25`
+# @license MIT
+#
+# @summary GPU cockpit renderer, AccessKit tree, and desktop binary crate manifest.
+#
+# @since 13/12/2026
+#
+# ---------- CONFIGURATION
+
+[package]
+name = "bs-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "wgpu + cosmic-text GPU cockpit renderer and AccessKit tree for BeaudyShell."
+
+[[bin]]
+name = "beaudyshell"
+path = "src/main.rs"
+
+[dependencies]
+accesskit.workspace = true
+accesskit_winit.workspace = true
+anyhow.workspace = true
+arboard.workspace = true
+bs-core = { path = "../bs-core" }
+bs-intellisense = { path = "../bs-intellisense" }
+bs-plugin = { path = "../bs-plugin" }
+bytemuck.workspace = true
+cosmic-text.workspace = true
+dirs.workspace = true
+pollster.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+
+[lints]
+workspace = true

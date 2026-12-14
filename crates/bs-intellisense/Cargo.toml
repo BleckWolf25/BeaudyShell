@@ -1,0 +1,32 @@
+# @file Cargo.toml
+#
+# @version 0.1.0
+# @author `BleckWolf25`
+# @license MIT
+#
+# @summary Tree-sitter syntax analyzer, SQLite FTS5 history, and flag scraper crate manifest.
+#
+# @since 13/12/2026
+#
+# ---------- CONFIGURATION
+
+[package]
+name = "bs-intellisense"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Tree-sitter live AST highlighter, SQLite FTS5 history, and --help flag cache."
+
+[dependencies]
+bs-core = { path = "../bs-core" }
+dirs.workspace = true
+rusqlite.workspace = true
+thiserror.workspace = true
+tree-sitter.workspace = true
+tree-sitter-bash.workspace = true
+tree-sitter-powershell.workspace = true
+
+[lints]
+workspace = true

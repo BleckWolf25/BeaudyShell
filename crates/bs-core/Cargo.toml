@@ -1,0 +1,29 @@
+# @file Cargo.toml
+#
+# @version 0.1.0
+# @author `BleckWolf25`
+# @license MIT
+#
+# @summary Core ConPTY/PTY backend pool, OSC 133 parser, and path bridge crate manifest.
+#
+# @since 13/12/2026
+#
+# ---------- CONFIGURATION
+
+[package]
+name = "bs-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "ConPTY/PTY backend pool, OSC 133 stream parser, and Windows/WSL path bridge."
+
+[dependencies]
+portable-pty.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+vte.workspace = true
+
+[lints]
+workspace = true

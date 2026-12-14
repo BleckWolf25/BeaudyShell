@@ -1,6 +1,6 @@
 # BeaudyShell — System & Product Specification
 
-> **Version:** 1.0.0-draft  
+> **Version:** 1.0.0-draft
 > **Status:** Architecture & Product Spec  
 > **Tagline:** A Windows-first, Linux & MacOS later, host-agnostic Meta-Shell and GPU cockpit built in Rust.
 
@@ -33,3 +33,44 @@ beaudyshell/
     ├── bs-intellisense/  # Tree-sitter live AST highlighter, SQLite FTS5 history, --help flag scraper
     ├── bs-plugin/        # Sandboxed Extism/Wasmtime host for custom prompts & block renderers
     └── bs-ui/            # wgpu + cosmic-text renderer, Command-Block layout, AccessKit tree
+```
+
+### 2.1 The Shadow-Shell Execution Loop
+
+| Mode | Input Owner | Behavior |
+| --- | --- | --- |
+| **Prompt Edit** | BeaudyShell (`bs-ui`) | Local zero-latency editing, Tree-sitter highlighting, ghost completions, SQLite history. |
+| **Block Stream** | BeaudyShell (`bs-core`) | Streams `stdout`/`stderr` into an atomic block; parses `OSC 133;D;<code>` & `OSC 9;9;<cwd>`. |
+| **TUI Pass-Through** | Raw ConPTY | Triggered automatically on alternate screen (`\x1b[?1049h`); forwards raw keystrokes directly to `nvim`, `htop`, or `fzf`. |
+
+---
+
+## 3. Local Data Model (SQLite WAL)
+
+Stored at `%LOCALAPPDATA%\BeaudyShell\history.db`:
+
+```sql
+CREATE TABLE command_blocks (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id      TEXT NOT NULL,
+    ts_start        INTEGER NOT NULL,
+    duration_ms     INTEGER NOT NULL,
+    backend         TEXT NOT NULL,    -- 'pwsh' | 'wsl:ubuntu' | 'cmd' | 'bash'
+    cwd             TEXT NOT NULL,
+    git_branch      TEXT,
+    command_text    TEXT NOT NULL,
+    exit_code       INTEGER NOT NULL,
+    output_preview  TEXT              -- First 16KB for FTS5 search
+);
+
+CREATE VIRTUAL TABLE command_fts USING fts5(command_text, output_preview, content='command_blocks');
+```
+
+---
+
+## 4. Performance Budgets
+
+* **Cold Launch to Interactive Prompt:** `< 60ms` (backends spawn asynchronously in background).
+* **Keystroke-to-Photon Latency:** `< 4ms` (`wgpu` partial-damage rendering).
+* **Idle Memory Ceiling:** `< 45MB` RSS (excluding child shell processes).
+

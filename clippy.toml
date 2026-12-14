@@ -1,0 +1,15 @@
+# @file clippy.toml
+#
+# @version 0.1.0
+# @author BleckWolf25
+# @license MIT
+#
+# @summary Clippy complexity and parameter count thresholds.
+#
+# @since 13/12/2026
+#
+# ---------- CONFIGURATION
+
+cognitive-complexity-threshold = 20
+too-many-arguments-threshold = 4
+type-complexity-threshold = 250

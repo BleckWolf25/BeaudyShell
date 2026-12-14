@@ -1,0 +1,16 @@
+# @file rust-toolchain.toml
+#
+# @version 0.1.0
+# @author BleckWolf25
+# @license MIT
+#
+# @summary Pinned Rust toolchain channel, components, and default target.
+#
+# @since 13/12/2026
+#
+# ---------- CONFIGURATION
+
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "rust-src", "llvm-tools-preview"]
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
