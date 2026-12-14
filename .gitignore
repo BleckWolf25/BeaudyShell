@@ -30,3 +30,4 @@ rustc-ice-*.txt
 .idea/
 *.swp
 *.swo
+tmp-dogfood/

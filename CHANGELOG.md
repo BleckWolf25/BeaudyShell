@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **ConPTY output deadlock (`bs-core`)**: Windows `ConPTY` stalls all backend output until its `CSI 6n` device-status handshake is answered. `VtStreamParser` now surfaces `TerminalEvent::CursorPositionRequested` and the PTY reader thread replies with a cursor-position report, unblocking `pwsh`, `wsl`, and `cmd` backends. Previously every dispatched command hung in the `running` state with no streamed output.
+- **TUI pass-through on `ConPTY` (`bs-core`)**: `ConPTY` strips the alternate-screen sequences (`CSI ?1049h/l`), so the spec's alt-screen trigger never fired and keystrokes never reached full-screen apps like `top` or `vim`. TUI mode is now detected from two-parameter absolute CUP sequences (the signature of full-screen redraws) and ends when the wrapped command completes.
+- **Stuck TUI state (`bs-ui`)**: `alt_screen_active` now clears when a command finishes, preventing raw key forwarding from lingering after a TUI exits.
+
 ### Changed
 
 - **Workspace Architecture Reboot (`1.0.0-draft`)**: Restructured BeaudyShell into four workspace crates (`bs-core`, `bs-intellisense`, `bs-plugin`, `bs-ui`) aligned with `docs/SPEC.md` and `design.md`.

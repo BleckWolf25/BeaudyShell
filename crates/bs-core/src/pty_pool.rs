@@ -12,9 +12,9 @@
 // ---------- IMPORTS
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -98,7 +98,8 @@ pub trait BackendDriver {
 /// Handle to one persistent shell session managed by [`PortablePtyPool`].
 struct BackendSession {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    /// Shared with the reader thread so it can answer terminal queries (DSR/CPR).
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     _reader_thread: JoinHandle<()>,
 }
 
@@ -172,10 +173,13 @@ impl BackendDriver for PortablePtyPool {
         let seq = NEXT_CMD_SEQ.fetch_add(1, Ordering::Relaxed);
         let wrapped = wrap_command_with_markers(backend, command, seq);
         let session = self.ensure_session(backend)?;
-        session
+        let mut writer = session
             .writer
+            .lock()
+            .map_err(|_| CoreError::ChannelClosed)?;
+        writer
             .write_all(wrapped.as_bytes())
-            .and_then(|()| session.writer.flush())
+            .and_then(|()| writer.flush())
             .map_err(|err| CoreError::PtyIo {
                 backend: backend.stable_id(),
                 reason: err.to_string(),
@@ -184,10 +188,13 @@ impl BackendDriver for PortablePtyPool {
 
     fn send_raw_bytes(&mut self, backend: &BackendTarget, bytes: &[u8]) -> Result<(), CoreError> {
         let session = self.ensure_session(backend)?;
-        session
+        let mut writer = session
             .writer
+            .lock()
+            .map_err(|_| CoreError::ChannelClosed)?;
+        writer
             .write_all(bytes)
-            .and_then(|()| session.writer.flush())
+            .and_then(|()| writer.flush())
             .map_err(|err| CoreError::PtyIo {
                 backend: backend.stable_id(),
                 reason: err.to_string(),
@@ -219,9 +226,11 @@ impl BackendDriver for PortablePtyPool {
     }
 
     fn shutdown(&mut self) {
-        for (_, mut session) in self.sessions.drain() {
-            let _ = session.writer.write_all(b"exit\n");
-            let _ = session.writer.flush();
+        for (_, session) in self.sessions.drain() {
+            if let Ok(mut writer) = session.writer.lock() {
+                let _ = writer.write_all(b"exit\n");
+                let _ = writer.flush();
+            }
         }
     }
 }
@@ -265,19 +274,27 @@ fn spawn_backend_session(
             backend: backend.stable_id(),
             reason: err.to_string(),
         })?;
-    let writer = pair
-        .master
-        .take_writer()
-        .map_err(|err| CoreError::PtySpawn {
+    let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(|err| {
+        CoreError::PtySpawn {
             backend: backend.stable_id(),
             reason: err.to_string(),
-        })?;
+        }
+    })?));
 
     let backend_clone = backend.clone();
     let thread_name = format!("bs-pty-{}", backend.stable_id());
+    let reader_writer = Arc::clone(&writer);
     let reader_thread = thread::Builder::new()
         .name(thread_name)
-        .spawn(move || run_pty_reader_loop(backend_clone, reader, &event_tx, wake_hook.as_ref()))
+        .spawn(move || {
+            run_pty_reader_loop(
+                backend_clone,
+                reader,
+                &event_tx,
+                wake_hook.as_ref(),
+                &reader_writer,
+            );
+        })
         .map_err(|err| CoreError::Io {
             context: "spawning PTY reader thread",
             source: err,
@@ -291,11 +308,13 @@ fn spawn_backend_session(
 }
 
 /// Continuously reads raw bytes from `reader`, parses events, and wakes the UI thread.
+#[allow(clippy::too_many_arguments)]
 fn run_pty_reader_loop(
     backend: BackendTarget,
     mut reader: Box<dyn Read + Send>,
     event_tx: &Sender<BackendEvent>,
     wake_hook: Option<&WakeCallback>,
+    writer: &Mutex<Box<dyn Write + Send>>,
 ) {
     let _ = event_tx.send(BackendEvent::Ready {
         backend: backend.clone(),
@@ -318,6 +337,16 @@ fn run_pty_reader_loop(
             Ok(n) => {
                 if let Some(slice) = buf.get(..n) {
                     let events = parser.advance(slice);
+                    for event in &events {
+                        // ConPTY stalls all output until its `CSI 6n` handshake is
+                        // answered with a cursor-position report.
+                        if matches!(event, TerminalEvent::CursorPositionRequested)
+                            && let Ok(mut w) = writer.lock()
+                        {
+                            let _ = w.write_all(b"\x1b[1;1R");
+                            let _ = w.flush();
+                        }
+                    }
                     if !events.is_empty() {
                         let _ = event_tx.send(BackendEvent::Output {
                             backend: backend.clone(),

@@ -45,6 +45,8 @@ pub enum TerminalEvent {
     AltScreenExited,
     /// Terminal window title update (`OSC 0` / `OSC 2`).
     TitleChanged(String),
+    /// Device Status Report request (`CSI 6n`) expecting a cursor-position reply.
+    CursorPositionRequested,
 }
 
 /// Stateful `VTE` parser translating byte slices into [`TerminalEvent`] items.
@@ -59,6 +61,9 @@ struct EventCollector {
     text_buf: String,
     pending_cr: bool,
     events: Vec<TerminalEvent>,
+    /// Full-screen TUI mode detected from absolute cursor positioning, since
+    /// `ConPTY` strips the alternate-screen sequences (`CSI ?1049h/l`).
+    tui_active: bool,
 }
 
 // ---------- METHODS
@@ -87,7 +92,13 @@ impl EventCollector {
             let line: String = self.text_buf.drain(..=nl_idx).collect();
             let trimmed = line.trim();
             if let Some(marker_events) = parse_sentinel_line(trimmed) {
+                let finished = marker_events
+                    .iter()
+                    .any(|e| matches!(e, TerminalEvent::CommandFinished { .. }));
                 self.events.extend(marker_events);
+                if finished {
+                    self.exit_tui_if_active();
+                }
             } else {
                 self.events.push(TerminalEvent::Text(line));
             }
@@ -109,7 +120,18 @@ impl EventCollector {
     /// Pushes a semantic control event after flushing preceding ready text.
     fn push_event(&mut self, event: TerminalEvent) {
         self.flush_ready_text();
+        if matches!(event, TerminalEvent::CommandFinished { .. }) {
+            self.exit_tui_if_active();
+        }
         self.events.push(event);
+    }
+
+    /// Ends TUI detection when the wrapped command completes.
+    fn exit_tui_if_active(&mut self) {
+        if self.tui_active {
+            self.tui_active = false;
+            self.events.push(TerminalEvent::AltScreenExited);
+        }
     }
 
     /// Handles `OSC 133;A|B|C|D;<code>` shell integration sequences.
@@ -238,10 +260,29 @@ impl Perform for EventCollector {
 
         if intermediates.is_empty() {
             match action {
+                // ConPTY emits DSR 6n as an output synchronization handshake and
+                // stalls rendering until the terminal answers with a CPR report.
+                'n' => {
+                    // `CSI n` and `CSI 6n` both request the cursor position.
+                    let flat: Vec<u16> = params.iter().flatten().copied().collect();
+                    if flat.is_empty() || flat == [6_u16] {
+                        self.push_event(TerminalEvent::CursorPositionRequested);
+                    }
+                }
                 // ConPTY emits CUP (`H`/`f`) between logical lines instead of `\n`.
+                // An explicit two-parameter CUP (`row;col`) is the signature of a
+                // full-screen TUI redrawing itself (`ConPTY` hides `?1049h`).
                 'H' | 'f' => {
                     self.pending_cr = false;
-                    if !self.text_buf.is_empty() && !self.text_buf.ends_with('\n') {
+                    let explicit_position = params.iter().take(2).count() == 2;
+                    if explicit_position && !self.tui_active {
+                        self.tui_active = true;
+                        self.push_event(TerminalEvent::AltScreenEntered);
+                    }
+                    if !self.tui_active
+                        && !self.text_buf.is_empty()
+                        && !self.text_buf.ends_with('\n')
+                    {
                         self.text_buf.push('\n');
                         self.drain_complete_lines();
                     }
@@ -362,6 +403,48 @@ mod tests {
     }
 
     // EDGE CASES
+    #[test]
+    fn detects_conpty_tui_from_two_parameter_cup_and_exits_on_sentinel() {
+        let mut parser = VtStreamParser::new();
+        let events = parser.advance(
+            concat!(
+                "__BSC:1__\r\n",
+                // top-style redraw: absolute home + explicit row;col positioning
+                "\x1b[Htop - 00:14:39 up 0 min\x1b[K\r\n",
+                "\x1b[30;122H",
+                "q\r\n__BSD:1:0:/mnt/c__\r\n"
+            )
+            .as_bytes(),
+        );
+
+        assert_eq!(
+            events,
+            vec![
+                TerminalEvent::CommandExecuted,
+                TerminalEvent::Text(String::from("top - 00:14:39 up 0 min\n")),
+                TerminalEvent::AltScreenEntered,
+                TerminalEvent::Text(String::from("q\n")),
+                TerminalEvent::WorkingDirectoryChanged(String::from("/mnt/c")),
+                TerminalEvent::CommandFinished { exit_code: 0 },
+                TerminalEvent::AltScreenExited,
+            ]
+        );
+    }
+
+    #[test]
+    fn emits_cursor_position_request_for_conpty_handshake() {
+        let mut parser = VtStreamParser::new();
+        let events = parser.advance(b"\x1b[6n");
+        assert_eq!(events, vec![TerminalEvent::CursorPositionRequested]);
+    }
+
+    #[test]
+    fn treats_single_parameter_cup_as_line_separator_not_tui() {
+        let mut parser = VtStreamParser::new();
+        let events = parser.advance(b"line one\x1b[Hline two\x1b[5Hmore\n");
+        assert!(!events.contains(&TerminalEvent::AltScreenEntered));
+    }
+
     #[test]
     fn parses_in_band_conpty_sentinels_across_split_reads() {
         let mut parser = VtStreamParser::new();

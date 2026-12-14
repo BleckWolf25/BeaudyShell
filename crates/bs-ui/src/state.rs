@@ -381,6 +381,7 @@ impl CockpitState {
                 }
                 TerminalEvent::CommandFinished { exit_code } => {
                     self.capturing_command_output = false;
+                    self.alt_screen_active = false;
                     self.finish_active_block(*exit_code);
                 }
                 TerminalEvent::WorkingDirectoryChanged(new_cwd) => {
@@ -392,8 +393,14 @@ impl CockpitState {
                     self.git_branch = detect_git_branch(&host_path);
                     self.cwd = PathBuf::from(new_cwd);
                 }
-                TerminalEvent::AltScreenEntered => self.alt_screen_active = true,
-                TerminalEvent::AltScreenExited => self.alt_screen_active = false,
+                TerminalEvent::AltScreenEntered => {
+                    tracing::debug!("alt screen entered");
+                    self.alt_screen_active = true;
+                }
+                TerminalEvent::AltScreenExited => {
+                    tracing::debug!("alt screen exited");
+                    self.alt_screen_active = false;
+                }
                 _ => {}
             }
         }
