@@ -56,24 +56,6 @@ pub const SCROLLBAR_THUMB: ColorRgba = ColorRgba::rgb(0x3B, 0x43, 0x54);
 /// Primary monospace font family preference.
 pub const PRIMARY_FONT_FAMILY: &str = "JetBrains Mono";
 
-/// Active prompt input font size in logical pixels (`design.md` section 2).
-pub const PROMPT_FONT_SIZE: f32 = 14.0;
-
-/// Active prompt line-height (`1.5x`).
-pub const PROMPT_LINE_HEIGHT: f32 = 21.0;
-
-/// Command block output font size in logical pixels.
-pub const OUTPUT_FONT_SIZE: f32 = 13.0;
-
-/// Command block output line-height.
-pub const OUTPUT_LINE_HEIGHT: f32 = 19.0;
-
-/// Block metadata header font size (`11px` uppercase tracked labels).
-pub const METADATA_FONT_SIZE: f32 = 11.0;
-
-/// Block metadata header line-height.
-pub const METADATA_LINE_HEIGHT: f32 = 16.0;
-
 /// Top cockpit bar height in logical pixels.
 pub const TOP_BAR_HEIGHT: f32 = 38.0;
 
@@ -87,6 +69,67 @@ pub const TELEMETRY_DOCK_WIDTH: f32 = 340.0;
 pub const HAIRLINE_PX: f32 = 1.0;
 
 // ---------- TYPES
+/// Runtime typography scale derived from the user's configured base font size.
+///
+/// Layout geometry and glyph rendering both read these values so a `~/.beaudy.toml`
+/// `font_size` override rescales the whole cockpit coherently.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Typography {
+    /// Active prompt input font size in logical pixels.
+    pub prompt_font_size: f32,
+    /// Active prompt line-height in logical pixels.
+    pub prompt_line_height: f32,
+    /// Command block output font size in logical pixels.
+    pub output_font_size: f32,
+    /// Command block output line-height in logical pixels.
+    pub output_line_height: f32,
+    /// Block metadata header font size in logical pixels.
+    pub metadata_font_size: f32,
+    /// Block metadata header line-height in logical pixels.
+    pub metadata_line_height: f32,
+}
+
+// ---------- METHODS
+impl Typography {
+    /// Design-default typography matching the original compile-time constants.
+    pub const DEFAULT: Self = Self {
+        prompt_font_size: 14.0,
+        prompt_line_height: 21.0,
+        output_font_size: 13.0,
+        output_line_height: 19.0,
+        metadata_font_size: 11.0,
+        metadata_line_height: 16.0,
+    };
+
+    /// Derives the full scale from a configured base (prompt) font size, clamped to `8..=32` px.
+    #[must_use]
+    pub fn from_base_font_size(size: f32) -> Self {
+        let prompt = size.clamp(8.0, 32.0);
+        let output = (prompt - 1.0).max(8.0);
+        let metadata = (prompt - 3.0).max(8.0);
+        Self {
+            prompt_font_size: prompt,
+            prompt_line_height: (prompt * 1.5).round(),
+            output_font_size: output,
+            output_line_height: (output * 19.0 / 13.0).round(),
+            metadata_font_size: metadata,
+            metadata_line_height: (metadata * 16.0 / 11.0).round(),
+        }
+    }
+
+    /// Estimated per-character advance for prompt text at the active font size.
+    #[must_use]
+    pub fn prompt_advance(&self) -> f32 {
+        self.prompt_font_size * 0.6
+    }
+
+    /// Estimated per-character advance for block output at the active font size.
+    #[must_use]
+    pub fn output_advance(&self) -> f32 {
+        self.output_font_size * 0.6
+    }
+}
+
 /// Calibrated `RGBA` color token with `sRGB`-to-linear conversion for `wgpu`.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ColorRgba {
@@ -100,7 +143,6 @@ pub struct ColorRgba {
     pub a: u8,
 }
 
-// ---------- METHODS
 impl ColorRgba {
     /// Constructs an opaque `sRGB` color token.
     #[must_use]
@@ -145,6 +187,13 @@ impl ColorRgba {
         let l2 = other.relative_luminance();
         let (bright, dark) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
         (bright + 0.05) / (dark + 0.05)
+    }
+}
+
+// ---------- TRAIT IMPLEMENTATIONS
+impl Default for Typography {
+    fn default() -> Self {
+        Self::DEFAULT
     }
 }
 
@@ -205,6 +254,7 @@ pub const fn ansi_color_to_rgba(color: AnsiColor) -> ColorRgba {
         AnsiColor::Magenta | AnsiColor::BrightMagenta => ColorRgba::rgb(0xC0, 0x84, 0xFC),
         AnsiColor::Cyan | AnsiColor::BrightCyan => ColorRgba::rgb(0x38, 0xBD, 0xF8),
         AnsiColor::BrightBlack => ColorRgba::rgb(0x64, 0x6D, 0x7E),
+        AnsiColor::Rgb { r, g, b } => ColorRgba::rgb(r, g, b),
         _ => INK_PRIMARY,
     }
 }

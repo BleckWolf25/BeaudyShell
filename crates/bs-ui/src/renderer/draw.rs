@@ -1,28 +1,31 @@
 //! @file `draw.rs`
 //!
-//! @version 0.2.0
+//! @version 0.2.3
 //! @author `BleckWolf25`
 //! @license MIT
 //!
-//! @summary Scissored Tactile Hardware Console scene builder with custom window chrome and emblem.
+//! @summary Scissored Tactile Hardware Console scene builder with custom chrome and text selection.
 //!
 //! @since 14/12/2026
-//! @updated 14/12/2026
+//! @updated 18/12/2026
 
 // ---------- IMPORTS
 use bs_core::{CommandBlock, CommandStatus};
 
 use super::gpu::{DrawBatch, RectInstance, SceneFrame};
-use crate::layout::{BlockLayout, CockpitLayout, PromptLayout, RectPx, TopBarLayout};
-use crate::state::CockpitState;
+use crate::layout::{
+    BlockLayout, CockpitLayout, PromptLayout, RectPx, STATUS_MIN_BAR_PX, TAB_CLOSE_ZONE_PX,
+    TAB_OVERFLOW_PX, TabStripLayout, TopBarLayout, tab_close_rect,
+};
+use crate::state::{CockpitState, SHORTCUTS};
 use crate::text::{
-    GlyphInstance, RichLineRequest, TextEngine, TextSink, TextSpanRequest, slice_styled_output,
+    GlyphInstance, RichLineRequest, TextBoxSpec, TextEngine, TextSink, TextSpanRequest,
+    slice_styled_output,
 };
 use crate::theme::{
     AMBER, BORDER, COBALT, CRIMSON, ColorRgba, ELEVATED, HAIRLINE_PX, HEADER_STRIP, INK_MUTED,
-    INK_PRIMARY, METADATA_FONT_SIZE, METADATA_LINE_HEIGHT, OUTPUT_FONT_SIZE, OUTPUT_LINE_HEIGHT,
-    PHOSPHOR, PROMPT_FONT_SIZE, PROMPT_LINE_HEIGHT, SCROLLBAR_THUMB, SCROLLBAR_TRACK, SURFACE,
-    VOID, backend_color, prompt_strip_color, span_color, status_color,
+    INK_PRIMARY, PHOSPHOR, SCROLLBAR_THUMB, SCROLLBAR_TRACK, SURFACE, Typography, VOID,
+    backend_color, prompt_strip_color, span_color, status_color,
 };
 
 // ---------- TYPES
@@ -209,18 +212,27 @@ fn draw_top_bar(
     );
 
     draw_mini_emblem(t, layout.top_bar.logo_rect);
-    t.line(
-        text,
-        &TextSpanRequest {
-            text: "BEAUDYSHELL",
-            x: layout.top_bar.logo_rect.x + layout.top_bar.logo_rect.width + 10.0,
-            y: bar.y + 11.0,
-            max_width: 106.0,
-            font_size: METADATA_FONT_SIZE,
-            line_height: METADATA_LINE_HEIGHT,
-            color: INK_PRIMARY,
-        },
-    );
+    // The wordmark yields its space to the tab strip as soon as a second tab opens.
+    if layout.top_bar.tab_strip.tabs.is_empty() {
+        t.line(
+            text,
+            &TextSpanRequest {
+                text: "BEAUDYSHELL",
+                x: layout.top_bar.logo_rect.x + layout.top_bar.logo_rect.width + 10.0,
+                y: bar.y + 11.0,
+                max_width: 106.0,
+                font_size: state.typography().metadata_font_size,
+                line_height: state.typography().metadata_line_height,
+                color: INK_PRIMARY,
+            },
+        );
+    }
+
+    draw_tab_strip(state, layout, text, t);
+
+    if let Some(divider) = layout.top_bar.strip_divider_rect {
+        t.solid_rect(divider, BORDER);
+    }
 
     for (backend, pill_rect) in &layout.top_bar.backend_pills {
         let active = backend == state.active_backend();
@@ -230,25 +242,29 @@ fn draw_top_bar(
         let border = if active { accent } else { BORDER };
         let label_col = if active || hovered { accent } else { INK_MUTED };
         t.bordered_rect(*pill_rect, fill, border);
-        let label = backend.badge_label();
-        let lw = text.measure_width(label, METADATA_FONT_SIZE, METADATA_LINE_HEIGHT);
+        let label = backend.tab_label();
+        let lw = text.measure_width(
+            &label,
+            state.typography().metadata_font_size,
+            state.typography().metadata_line_height,
+        );
         let lx = pill_rect.x + ((pill_rect.width - lw) * 0.5).max(4.0);
         t.line(
             text,
             &TextSpanRequest {
-                text: label,
+                text: &label,
                 x: lx,
                 y: pill_rect.y + 4.0,
                 max_width: pill_rect.width - 8.0,
-                font_size: METADATA_FONT_SIZE,
-                line_height: METADATA_LINE_HEIGHT,
+                font_size: state.typography().metadata_font_size,
+                line_height: state.typography().metadata_line_height,
                 color: label_col,
             },
         );
     }
 
     draw_top_bar_status(state, &layout.top_bar, text, t);
-    draw_window_controls(&layout.top_bar, text, t);
+    draw_window_controls(&layout.top_bar, *state.typography(), text, t);
 }
 
 /// Draws the `20x20` `BeaudyShell` hardware bus emblem directly in the custom window bar.
@@ -256,7 +272,6 @@ fn draw_mini_emblem(t: &mut SceneDrawTarget<'_>, r: RectPx) {
     t.bordered_rect(r, VOID, ColorRgba::rgb(0x3E, 0x46, 0x56));
     let ox = r.x + 3.0;
     let oy = r.y + 3.0;
-    // Cobalt & Phosphor dual input rails + machined aluminum B spine + Amber lock key.
     t.solid_rect(RectPx::new(ox, oy + 1.0, 2.0, 5.0), COBALT);
     t.solid_rect(RectPx::new(ox, oy + 8.0, 2.0, 5.0), PHOSPHOR);
     t.solid_rect(RectPx::new(ox + 3.5, oy + 1.0, 2.5, 12.0), INK_PRIMARY);
@@ -265,6 +280,165 @@ fn draw_mini_emblem(t: &mut SceneDrawTarget<'_>, r: RectPx) {
     t.solid_rect(RectPx::new(ox + 7.0, oy + 8.0, 7.0, 5.0), PHOSPHOR);
     t.solid_rect(RectPx::new(ox + 8.5, oy + 9.5, 3.5, 2.0), SURFACE);
     t.solid_rect(RectPx::new(ox + 6.0, oy + 6.2, 4.5, 1.6), AMBER);
+}
+
+/// Draws the `…N` counters for tabs hidden on either side of the visible window.
+///
+/// They are plain muted text with no border or hit area, so they read as labels
+/// rather than as more chips to click.
+fn draw_overflow_counters(
+    strip: &TabStripLayout,
+    text: &mut TextEngine,
+    t: &mut SceneDrawTarget<'_>,
+    typo: Typography,
+) {
+    if strip.hidden_leading > 0
+        && let Some((_, first)) = strip.tabs.first()
+    {
+        let label = format!("…{}", strip.hidden_leading);
+        t.line(
+            text,
+            &TextSpanRequest {
+                text: &label,
+                x: first.x - TAB_OVERFLOW_PX + 4.0,
+                y: first.y + 4.0,
+                max_width: TAB_OVERFLOW_PX - 6.0,
+                font_size: typo.metadata_font_size,
+                line_height: typo.metadata_line_height,
+                color: INK_MUTED,
+            },
+        );
+    }
+    if strip.hidden_trailing > 0
+        && let Some((_, last)) = strip.tabs.last()
+    {
+        let label = format!("{}…", strip.hidden_trailing);
+        t.line(
+            text,
+            &TextSpanRequest {
+                text: &label,
+                x: last.x + last.width + 4.0,
+                y: last.y + 4.0,
+                max_width: TAB_OVERFLOW_PX - 6.0,
+                font_size: typo.metadata_font_size,
+                line_height: typo.metadata_line_height,
+                color: INK_MUTED,
+            },
+        );
+    }
+}
+
+/// Draws the multi-tab strip and its `+` new-tab chip in the custom window bar.
+fn draw_tab_strip(
+    state: &CockpitState,
+    layout: &CockpitLayout,
+    text: &mut TextEngine,
+    t: &mut SceneDrawTarget<'_>,
+) {
+    let typo = *state.typography();
+    let strip = &layout.top_bar.tab_strip;
+    let (hx, hy) = t.hover_pos;
+
+    draw_overflow_counters(strip, text, t, typo);
+
+    for (slot, tab_rect) in &strip.tabs {
+        let active = *slot == state.active_tab();
+        let hovered = tab_rect.contains(hx, hy);
+        let fill = if active || hovered { ELEVATED } else { SURFACE };
+        let border = if active { PHOSPHOR } else { BORDER };
+        let label_col = if active || hovered {
+            INK_PRIMARY
+        } else {
+            INK_MUTED
+        };
+        t.bordered_rect(*tab_rect, fill, border);
+
+        // The close zone is part of every chip, so labels keep their place whether
+        // or not the `×` is lit.
+        let area_w = (tab_rect.width - TAB_CLOSE_ZONE_PX - 8.0).max(4.0);
+        let raw = state.tab_titles().get(*slot).map_or("", String::as_str);
+        let label = ellipsize(text, raw, area_w, typo);
+        let label_w =
+            text.measure_width(&label, typo.metadata_font_size, typo.metadata_line_height);
+        t.line(
+            text,
+            &TextSpanRequest {
+                text: &label,
+                x: tab_rect.x + ((area_w - label_w) * 0.5).max(4.0),
+                y: tab_rect.y + 4.0,
+                max_width: area_w,
+                font_size: typo.metadata_font_size,
+                line_height: typo.metadata_line_height,
+                color: label_col,
+            },
+        );
+
+        let close = tab_close_rect(*tab_rect);
+        let close_col = if hovered { CRIMSON } else { INK_MUTED };
+        t.line(
+            text,
+            &TextSpanRequest {
+                text: "×",
+                x: close.x + 4.0,
+                y: tab_rect.y + 4.0,
+                max_width: close.width - 6.0,
+                font_size: typo.metadata_font_size,
+                line_height: typo.metadata_line_height,
+                color: close_col,
+            },
+        );
+    }
+
+    if let Some(new_rect) = strip.new_tab_rect {
+        let hovered = new_rect.contains(hx, hy);
+        t.bordered_rect(
+            new_rect,
+            if hovered { ELEVATED } else { SURFACE },
+            if hovered { PHOSPHOR } else { BORDER },
+        );
+        let plus = "+";
+        let plus_w = text.measure_width(plus, typo.metadata_font_size, typo.metadata_line_height);
+        t.line(
+            text,
+            &TextSpanRequest {
+                text: plus,
+                x: new_rect.x + ((new_rect.width - plus_w) * 0.5).max(2.0),
+                y: new_rect.y + 4.0,
+                max_width: new_rect.width - 4.0,
+                font_size: typo.metadata_font_size,
+                line_height: typo.metadata_line_height,
+                color: if hovered { PHOSPHOR } else { INK_MUTED },
+            },
+        );
+    }
+}
+
+/// Shortens `label` with a trailing `…` until it fits inside `max_w`.
+///
+/// A label that cannot even fit the ellipsis collapses to an empty string rather
+/// than spilling past the chip it belongs to.
+fn ellipsize(text: &mut TextEngine, label: &str, max_w: f32, typo: Typography) -> String {
+    if max_w <= 0.0 {
+        return String::new();
+    }
+    let size = typo.metadata_font_size;
+    let line_height = typo.metadata_line_height;
+    if text.measure_width(label, size, line_height) <= max_w {
+        return label.to_string();
+    }
+    let mut kept = String::new();
+    for ch in label.chars() {
+        let candidate = format!("{kept}{ch}…");
+        if text.measure_width(&candidate, size, line_height) > max_w {
+            break;
+        }
+        kept.push(ch);
+    }
+    if kept.is_empty() && text.measure_width("…", size, line_height) > max_w {
+        return String::new();
+    }
+    kept.push('…');
+    kept
 }
 
 /// Draws the live hardware LED and status/shortcut hint left of the window controls.
@@ -291,6 +465,11 @@ fn draw_top_bar_status(
         "Ctrl+R Search · Ctrl+P Pin"
     };
 
+    // The layout reclaims this band on narrow bars, so the hint must vanish with it
+    // instead of landing on top of the backend pills.
+    if top_bar.bar_rect.width < STATUS_MIN_BAR_PX {
+        return;
+    }
     let right_limit = top_bar.min_btn_rect.x - 16.0;
     let status_x = (right_limit - 230.0).max(top_bar.bar_rect.x + top_bar.bar_rect.width * 0.48);
     if status_x + 40.0 >= right_limit {
@@ -307,8 +486,8 @@ fn draw_top_bar_status(
             x: status_x,
             y: top_bar.bar_rect.y + 11.0,
             max_width: right_limit - status_x,
-            font_size: METADATA_FONT_SIZE,
-            line_height: METADATA_LINE_HEIGHT,
+            font_size: state.typography().metadata_font_size,
+            line_height: state.typography().metadata_line_height,
             color: INK_MUTED,
         },
     );
@@ -317,6 +496,7 @@ fn draw_top_bar_status(
 /// Renders custom minimize, maximize/restore, and close buttons on the window bar right edge.
 fn draw_window_controls(
     top_bar: &TopBarLayout,
+    typo: Typography,
     text: &mut TextEngine,
     t: &mut SceneDrawTarget<'_>,
 ) {
@@ -355,7 +535,7 @@ fn draw_window_controls(
         if close_hover { CRIMSON } else { BORDER },
     );
     let cr = top_bar.close_btn_rect;
-    let xw = text.measure_width("X", OUTPUT_FONT_SIZE, OUTPUT_LINE_HEIGHT);
+    let xw = text.measure_width("X", typo.output_font_size, typo.output_line_height);
     t.line(
         text,
         &TextSpanRequest {
@@ -363,8 +543,8 @@ fn draw_window_controls(
             x: cr.x + (cr.width - xw) * 0.5,
             y: cr.y + 3.0,
             max_width: cr.width,
-            font_size: OUTPUT_FONT_SIZE,
-            line_height: OUTPUT_LINE_HEIGHT,
+            font_size: typo.output_font_size,
+            line_height: typo.output_line_height,
             color: if close_hover { VOID } else { CRIMSON },
         },
     );
@@ -379,7 +559,7 @@ fn draw_canvas(
 ) {
     let canvas = layout.canvas_rect;
     if layout.blocks.is_empty() {
-        draw_empty_state(canvas, text, t);
+        draw_empty_state(canvas, *state.typography(), text, t);
         return;
     }
 
@@ -401,44 +581,32 @@ fn draw_canvas(
 }
 
 /// Renders a quiet welcome panel when no unpinned command blocks exist yet.
-fn draw_empty_state(canvas: RectPx, text: &mut TextEngine, t: &mut SceneDrawTarget<'_>) {
-    let box_w = 560.0_f32.min(canvas.width - 24.0);
-    let box_h = 156.0;
+fn draw_empty_state(
+    canvas: RectPx,
+    typo: Typography,
+    text: &mut TextEngine,
+    t: &mut SceneDrawTarget<'_>,
+) {
+    let row_h = typo.output_line_height + 4.0;
+    let rows = SHORTCUTS.len().div_ceil(2);
+    let box_w = 660.0_f32.min(canvas.width - 24.0);
+    let box_h = 18.0 + f32::from(u16::try_from(rows + 2).unwrap_or(u16::MAX)) * row_h + 8.0;
     let box_x = canvas.x + (canvas.width - box_w) * 0.5;
     let box_y = canvas.y + (canvas.height - box_h).max(0.0) * 0.35;
     let card = RectPx::new(box_x, box_y, box_w, box_h);
     t.bordered_rect(card, SURFACE, BORDER);
     t.solid_rect(RectPx::new(card.x, card.y, 2.0, card.height), PHOSPHOR);
 
-    let lines = [
-        (
-            "TACTILE HARDWARE CONSOLE READY",
-            PHOSPHOR,
-            METADATA_FONT_SIZE,
-        ),
+    let header = [
+        ("BEAUDYSHELL READY", PHOSPHOR, typo.metadata_font_size),
         (
             "Type a command below, or prefix with wsl: / ps: / cmd: / bash:",
             INK_PRIMARY,
-            OUTPUT_FONT_SIZE,
-        ),
-        (
-            "  Ctrl+Up/Down  Focus blocks        Ctrl+Shift+C  Copy stdout",
-            INK_MUTED,
-            OUTPUT_FONT_SIZE,
-        ),
-        (
-            "  Ctrl+P        Pin to Telemetry    Ctrl+R        Search FTS5",
-            INK_MUTED,
-            OUTPUT_FONT_SIZE,
-        ),
-        (
-            "  Ctrl+C        Interrupt running   Ctrl+1..4     Switch shell",
-            INK_MUTED,
-            OUTPUT_FONT_SIZE,
+            typo.output_font_size,
         ),
     ];
     let mut y = card.y + 18.0;
-    for (msg, col, size) in lines {
+    for (msg, col, size) in header {
         t.line(
             text,
             &TextSpanRequest {
@@ -447,11 +615,33 @@ fn draw_empty_state(canvas: RectPx, text: &mut TextEngine, t: &mut SceneDrawTarg
                 y,
                 max_width: card.width - 32.0,
                 font_size: size,
-                line_height: OUTPUT_LINE_HEIGHT,
+                line_height: typo.output_line_height,
                 color: col,
             },
         );
-        y += OUTPUT_LINE_HEIGHT + 4.0;
+        y += row_h;
+    }
+    let col_w = (card.width - 36.0) * 0.5;
+    for row in 0..rows {
+        for col in 0..2 {
+            let Some((keys, desc)) = SHORTCUTS.get(row * 2 + col) else {
+                break;
+            };
+            let line = format!("  {keys:<14} {desc}");
+            t.line(
+                text,
+                &TextSpanRequest {
+                    text: &line,
+                    x: card.x + 18.0 + col_w * f32::from(u8::try_from(col).unwrap_or(0)),
+                    y,
+                    max_width: col_w - 6.0,
+                    font_size: typo.output_font_size,
+                    line_height: typo.output_line_height,
+                    color: INK_MUTED,
+                },
+            );
+        }
+        y += row_h;
     }
 }
 
@@ -487,31 +677,57 @@ fn draw_block_card(
             x: layout.body_rect.x,
             y: layout.body_rect.y,
             max_width: layout.body_rect.width,
-            font_size: OUTPUT_FONT_SIZE,
-            line_height: OUTPUT_LINE_HEIGHT,
+            font_size: state.typography().output_font_size,
+            line_height: state.typography().output_line_height,
             color: INK_PRIMARY,
         },
     );
 
-    if !block.output.is_empty() {
-        let out_y = layout.body_rect.y + OUTPUT_LINE_HEIGHT + 2.0;
-        let out_h = (layout.card_rect.y + layout.card_rect.height - out_y - 8.0).max(0.0);
-        if out_h >= OUTPUT_LINE_HEIGHT {
-            let spans = slice_styled_output(&block.output, &block.style_spans);
-            t.rich(
-                text,
-                &RichLineRequest {
-                    spans,
-                    x: layout.body_rect.x,
-                    y: out_y,
-                    max_width: layout.body_rect.width,
-                    max_height: out_h,
-                    font_size: OUTPUT_FONT_SIZE,
-                    line_height: OUTPUT_LINE_HEIGHT,
-                },
-            );
+    draw_block_output_body(state, block, layout, &mut (text, t));
+}
+
+/// Renders a block's wrapped `ANSI` output body plus any active drag-selection highlight boxes.
+fn draw_block_output_body(
+    state: &CockpitState,
+    block: &CommandBlock,
+    layout: &BlockLayout,
+    ctx: &mut (&mut TextEngine, &mut SceneDrawTarget<'_>),
+) {
+    if block.output.is_empty() {
+        return;
+    }
+    let (text, t) = (&mut *ctx.0, &mut *ctx.1);
+    let out_y = layout.body_rect.y + state.typography().output_line_height + 2.0;
+    let out_h = (layout.card_rect.y + layout.card_rect.height - out_y - 8.0).max(0.0);
+    if out_h < state.typography().output_line_height {
+        return;
+    }
+
+    if let Some(sel) = state.block_selection_range(layout.block_index) {
+        let spec = TextBoxSpec {
+            origin: (layout.body_rect.x, out_y),
+            bounds: (layout.body_rect.width, out_h),
+            font_size: state.typography().output_font_size,
+            line_height: state.typography().output_line_height,
+        };
+        for rect in text.selection_rects(&block.output, spec, sel) {
+            t.solid_rect(rect, COBALT.with_alpha(80));
         }
     }
+
+    let spans = slice_styled_output(&block.output, &block.style_spans);
+    t.rich(
+        text,
+        &RichLineRequest {
+            spans,
+            x: layout.body_rect.x,
+            y: out_y,
+            max_width: layout.body_rect.width,
+            max_height: out_h,
+            font_size: state.typography().output_font_size,
+            line_height: state.typography().output_line_height,
+        },
+    );
 }
 
 /// Renders the raised metadata header bar and `[MORE]`/`[PIN]`/`[COPY]` chips for one block.
@@ -568,8 +784,8 @@ fn draw_block_header(
             x: layout.header_rect.x + 10.0,
             y: layout.header_rect.y + 6.0,
             max_width: left_max,
-            font_size: METADATA_FONT_SIZE,
-            line_height: METADATA_LINE_HEIGHT,
+            font_size: state.typography().metadata_font_size,
+            line_height: state.typography().metadata_line_height,
             color: backend_color(&block.backend),
         },
     );
@@ -580,8 +796,8 @@ fn draw_block_header(
             x: left_anchor - 126.0,
             y: layout.header_rect.y + 6.0,
             max_width: 118.0,
-            font_size: METADATA_FONT_SIZE,
-            line_height: METADATA_LINE_HEIGHT,
+            font_size: state.typography().metadata_font_size,
+            line_height: state.typography().metadata_line_height,
             color: accent,
         },
     );
@@ -591,19 +807,44 @@ fn draw_block_header(
             t,
             text,
             expand_rect,
-            (if block.expanded { "LESS" } else { "MORE" }, INK_MUTED),
+            ChipStyle {
+                label: if block.expanded { "LESS" } else { "MORE" },
+                color: INK_MUTED,
+                typo: *state.typography(),
+            },
         );
     }
     draw_chip(
         t,
         text,
         layout.pin_btn_rect,
-        (
-            if block.pinned { "UNPIN" } else { "PIN" },
-            if block.pinned { PHOSPHOR } else { INK_MUTED },
-        ),
+        ChipStyle {
+            label: if block.pinned { "UNPIN" } else { "PIN" },
+            color: if block.pinned { PHOSPHOR } else { INK_MUTED },
+            typo: *state.typography(),
+        },
     );
-    draw_chip(t, text, layout.copy_btn_rect, ("COPY", INK_MUTED));
+    draw_chip(
+        t,
+        text,
+        layout.copy_btn_rect,
+        ChipStyle {
+            label: "COPY",
+            color: INK_MUTED,
+            typo: *state.typography(),
+        },
+    );
+}
+
+/// Label, tint, and typography for one header chip button.
+#[derive(Clone, Copy)]
+struct ChipStyle<'a> {
+    /// Button text (`MORE`, `PIN`, `COPY`).
+    label: &'a str,
+    /// Foreground tint.
+    color: ColorRgba,
+    /// Active typography scale.
+    typo: Typography,
 }
 
 /// Renders one compact header chip button with centered label (`MORE`, `PIN`, `COPY`).
@@ -611,23 +852,26 @@ fn draw_chip(
     t: &mut SceneDrawTarget<'_>,
     text: &mut TextEngine,
     rect: RectPx,
-    badge: (&str, ColorRgba),
+    style: ChipStyle<'_>,
 ) {
-    let (label, color) = badge;
     let hovered = rect.contains(t.hover_pos.0, t.hover_pos.1);
     t.bordered_rect(rect, if hovered { ELEVATED } else { SURFACE }, BORDER);
-    let lw = text.measure_width(label, METADATA_FONT_SIZE, METADATA_LINE_HEIGHT);
+    let lw = text.measure_width(
+        style.label,
+        style.typo.metadata_font_size,
+        style.typo.metadata_line_height,
+    );
     let lx = rect.x + ((rect.width - lw) * 0.5).max(3.0);
     t.line(
         text,
         &TextSpanRequest {
-            text: label,
+            text: style.label,
             x: lx,
             y: rect.y + 2.0,
             max_width: rect.width - 4.0,
-            font_size: METADATA_FONT_SIZE,
-            line_height: METADATA_LINE_HEIGHT,
-            color: if hovered { INK_PRIMARY } else { color },
+            font_size: style.typo.metadata_font_size,
+            line_height: style.typo.metadata_line_height,
+            color: if hovered { INK_PRIMARY } else { style.color },
         },
     );
 }
@@ -650,8 +894,8 @@ fn draw_telemetry_dock(
             x: dock_rect.x + 12.0,
             y: dock_rect.y + 9.0,
             max_width: dock_rect.width - 24.0,
-            font_size: METADATA_FONT_SIZE,
-            line_height: METADATA_LINE_HEIGHT,
+            font_size: state.typography().metadata_font_size,
+            line_height: state.typography().metadata_line_height,
             color: PHOSPHOR,
         },
     );
@@ -704,8 +948,8 @@ fn draw_prompt_meta(
             x: p_layout.meta_rect.x,
             y: p_layout.meta_rect.y + 2.0,
             max_width: meta_max_w,
-            font_size: METADATA_FONT_SIZE,
-            line_height: METADATA_LINE_HEIGHT,
+            font_size: state.typography().metadata_font_size,
+            line_height: state.typography().metadata_line_height,
             color: INK_MUTED,
         },
     );
@@ -722,8 +966,8 @@ fn draw_prompt_meta(
                 x: pill_rect.x + 8.0,
                 y: pill_rect.y + 2.0,
                 max_width: pill_rect.width - 14.0,
-                font_size: METADATA_FONT_SIZE,
-                line_height: METADATA_LINE_HEIGHT,
+                font_size: state.typography().metadata_font_size,
+                line_height: state.typography().metadata_line_height,
                 color: AMBER,
             },
         );
@@ -736,28 +980,45 @@ fn draw_prompt_meta(
                 x: notice_x,
                 y: p_layout.meta_rect.y + 2.0,
                 max_width: 240.0,
-                font_size: METADATA_FONT_SIZE,
-                line_height: METADATA_LINE_HEIGHT,
+                font_size: state.typography().metadata_font_size,
+                line_height: state.typography().metadata_line_height,
                 color: PHOSPHOR,
             },
         );
     }
 }
 
-/// Renders the syntax-highlighted prompt text, ghost suffix, measured danger underlines, and caret.
+/// Renders the syntax-highlighted prompt text, selection highlight, ghost suffix, and caret.
 fn draw_prompt_input(
     state: &CockpitState,
     p_layout: &PromptLayout,
     text: &mut TextEngine,
     t: &mut SceneDrawTarget<'_>,
 ) {
+    let typo = state.typography();
     let strip_color = prompt_strip_color(state.active_backend(), state.analysis().risk.level);
     let prompt = state.prompt_text();
     let clamped = state.cursor_byte().min(prompt.len());
     let prefix = format!("$ {}", prompt.get(..clamped).unwrap_or(""));
-    let caret_rel = text.measure_width(&prefix, PROMPT_FONT_SIZE, PROMPT_LINE_HEIGHT);
+    let caret_rel = text.measure_width(&prefix, typo.prompt_font_size, typo.prompt_line_height);
     let max_visible_w = (p_layout.input_rect.width - 12.0).max(40.0);
     let h_scroll = (caret_rel - max_visible_w).max(0.0);
+
+    if let Some(sel) = state.prompt_selection_range() {
+        let before = format!("$ {}", prompt.get(..sel.start).unwrap_or(""));
+        let thru = format!("$ {}", prompt.get(..sel.end).unwrap_or(""));
+        let x0 = text.measure_width(&before, typo.prompt_font_size, typo.prompt_line_height);
+        let x1 = text.measure_width(&thru, typo.prompt_font_size, typo.prompt_line_height);
+        t.solid_rect(
+            RectPx::new(
+                p_layout.input_rect.x + x0 - h_scroll,
+                p_layout.input_rect.y + 1.0,
+                (x1 - x0).max(4.0),
+                typo.prompt_line_height - 2.0,
+            ),
+            COBALT.with_alpha(80),
+        );
+    }
 
     let caret_x = p_layout.input_rect.x + caret_rel - h_scroll;
     t.solid_rect(
@@ -765,7 +1026,7 @@ fn draw_prompt_input(
             caret_x,
             p_layout.input_rect.y + 2.0,
             2.0,
-            PROMPT_LINE_HEIGHT - 4.0,
+            typo.prompt_line_height - 4.0,
         ),
         strip_color,
     );
@@ -775,12 +1036,12 @@ fn draw_prompt_input(
         let e = range.end.clamp(s, prompt.len());
         let before = format!("$ {}", prompt.get(..s).unwrap_or(""));
         let thru = format!("$ {}", prompt.get(..e).unwrap_or(""));
-        let x0 = text.measure_width(&before, PROMPT_FONT_SIZE, PROMPT_LINE_HEIGHT);
-        let x1 = text.measure_width(&thru, PROMPT_FONT_SIZE, PROMPT_LINE_HEIGHT);
+        let x0 = text.measure_width(&before, typo.prompt_font_size, typo.prompt_line_height);
+        let x1 = text.measure_width(&thru, typo.prompt_font_size, typo.prompt_line_height);
         t.solid_rect(
             RectPx::new(
                 p_layout.input_rect.x + x0 - h_scroll,
-                p_layout.input_rect.y + PROMPT_LINE_HEIGHT - 2.0,
+                p_layout.input_rect.y + typo.prompt_line_height - 2.0,
                 (x1 - x0).max(6.0),
                 2.0,
             ),
@@ -818,9 +1079,9 @@ fn draw_prompt_input(
             x: p_layout.input_rect.x - h_scroll,
             y: p_layout.input_rect.y,
             max_width: p_layout.input_rect.width + h_scroll + 32.0,
-            max_height: PROMPT_LINE_HEIGHT * 1.5,
-            font_size: PROMPT_FONT_SIZE,
-            line_height: PROMPT_LINE_HEIGHT,
+            max_height: typo.prompt_line_height * 1.5,
+            font_size: typo.prompt_font_size,
+            line_height: typo.prompt_line_height,
         },
     );
 }
@@ -841,8 +1102,8 @@ fn draw_overlays(
                 x: overlay.x + 10.0,
                 y: overlay.y + 6.0,
                 max_width: overlay.width - 20.0,
-                font_size: METADATA_FONT_SIZE,
-                line_height: METADATA_LINE_HEIGHT,
+                font_size: state.typography().metadata_font_size,
+                line_height: state.typography().metadata_line_height,
                 color: COBALT,
             },
         );
@@ -864,8 +1125,8 @@ fn draw_overlays(
                     x: row_rect.x + 8.0,
                     y: row_rect.y + 3.0,
                     max_width: row_rect.width - 16.0,
-                    font_size: OUTPUT_FONT_SIZE,
-                    line_height: OUTPUT_LINE_HEIGHT,
+                    font_size: state.typography().output_font_size,
+                    line_height: state.typography().output_line_height,
                     color: if selected { INK_PRIMARY } else { INK_MUTED },
                 },
             );
@@ -875,7 +1136,20 @@ fn draw_overlays(
     if let (Some(lens_rect), Some(lens)) = (p_layout.lens_rect, state.argument_lens()) {
         t.bordered_rect(lens_rect, ELEVATED, PHOSPHOR);
         let mut y = lens_rect.y + 8.0;
-        for entry in &lens.entries {
+        for (idx, entry) in lens.entries.iter().enumerate() {
+            let selected = idx == lens.selected;
+            if selected {
+                t.bordered_rect(
+                    RectPx::new(
+                        lens_rect.x + 4.0,
+                        y - 2.0,
+                        lens_rect.width - 8.0,
+                        state.typography().output_line_height,
+                    ),
+                    SURFACE,
+                    COBALT,
+                );
+            }
             let line = format!("{}  {}", entry.flag, entry.summary);
             t.line(
                 text,
@@ -884,12 +1158,12 @@ fn draw_overlays(
                     x: lens_rect.x + 10.0,
                     y,
                     max_width: lens_rect.width - 20.0,
-                    font_size: OUTPUT_FONT_SIZE,
-                    line_height: OUTPUT_LINE_HEIGHT,
-                    color: PHOSPHOR,
+                    font_size: state.typography().output_font_size,
+                    line_height: state.typography().output_line_height,
+                    color: if selected { INK_PRIMARY } else { PHOSPHOR },
                 },
             );
-            y += OUTPUT_LINE_HEIGHT;
+            y += state.typography().output_line_height;
         }
     }
 }

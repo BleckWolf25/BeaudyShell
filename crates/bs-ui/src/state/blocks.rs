@@ -1,6 +1,6 @@
 //! @file `blocks.rs`
 //!
-//! @version 0.1.1
+//! @version 0.1.2
 //! @author `BleckWolf25`
 //! @license MIT
 //!
@@ -18,15 +18,25 @@ use bs_core::{
 };
 use bs_intellisense::NewBlockRecord;
 
-use super::{CockpitState, MAX_RECENT_HISTORY, PendingDispatch, StreamMode};
+use super::{CockpitState, MAX_RECENT_HISTORY, PendingDispatch, StreamMode, TextSelection};
 
 // ---------- METHODS
 impl CockpitState {
     /// Submits the prompt (resolving explicit prefixes like `wsl:`) and allocates a block.
+    ///
+    /// Lines carrying the `beaudy:` prefix are answered by the cockpit's
+    /// `run_meta_command` and rendered locally, so they return `None` without
+    /// ever reaching a shell.
     #[must_use]
     pub fn submit_command(&mut self) -> Option<PendingDispatch> {
         let raw = self.prompt.trim().to_string();
         if raw.is_empty() {
+            return None;
+        }
+
+        // `beaudy:` lines are answered by the cockpit itself and never reach a shell.
+        if let Some(response) = self.run_meta_command(&raw) {
+            self.push_builtin_block(&raw, &response);
             return None;
         }
 
@@ -144,6 +154,9 @@ impl CockpitState {
                         StreamMode::Idle
                     };
                 }
+                TerminalEvent::MouseReportingChanged(reporting) => {
+                    self.mouse_reporting = *reporting;
+                }
                 _ => {}
             }
         }
@@ -166,6 +179,9 @@ impl CockpitState {
     pub fn clear_blocks(&mut self) {
         self.blocks.retain(|b| b.pinned);
         self.focused_block = None;
+        if matches!(self.selection, Some(TextSelection::BlockOutput { .. })) {
+            self.selection = None;
+        }
         self.scroll_offset_px = 0.0;
         self.auto_follow_scroll = true;
         self.clear_prompt();
@@ -225,6 +241,37 @@ impl CockpitState {
             backend,
             command,
         }
+    }
+
+    /// Renders a built-in `beaudy:` response into an already-completed block.
+    ///
+    /// No `PTY` is involved, so the block is finished synchronously and skipped by
+    /// the `SQLite` history: built-ins are cockpit actions rather than commands a
+    /// shell ever ran, and keeping them out of history keeps `Ctrl+R` filled with
+    /// things that were actually executed.
+    fn push_builtin_block(&mut self, command: &str, output: &str) {
+        let id = self.id_gen.next_id();
+        let now_ms = self.clock.now_unix_ms();
+        let mut block = CommandBlock::new(
+            id,
+            self.session_id.clone(),
+            self.active_backend.clone(),
+            command.to_string(),
+        );
+        block.cwd = self.cwd_display();
+        block.git_branch.clone_from(&self.git_branch);
+        block.started_at_ms = now_ms;
+        block.append_styled_output(output, AnsiStyle::default());
+        block.finish(0, now_ms);
+
+        self.blocks.push(block);
+        let idx = self.blocks.len().saturating_sub(1);
+        self.focused_block = Some(idx);
+        self.auto_follow_scroll = true;
+        self.status_notice = None;
+
+        self.clear_prompt();
+        self.history_search_open = false;
     }
 
     /// Appends styled text to the currently running block.

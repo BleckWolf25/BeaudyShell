@@ -9,7 +9,6 @@
 # @since 13/12/2026
 #
 # ---------- CONFIGURATION
-
 [package]
 name = "bs-ui"
 version.workspace = true
@@ -28,18 +27,24 @@ accesskit.workspace = true
 accesskit_winit.workspace = true
 anyhow.workspace = true
 arboard.workspace = true
-bs-core = { path = "../bs-core" }
-bs-intellisense = { path = "../bs-intellisense" }
-bs-plugin = { path = "../bs-plugin" }
+bs-core = { path = "../bs-core", version = "1.0.0-alpha.1" }
+bs-intellisense = { path = "../bs-intellisense", version = "1.0.0-alpha.1" }
+bs-plugin = { path = "../bs-plugin", version = "1.0.0-alpha.1" }
 bytemuck.workspace = true
 cosmic-text.workspace = true
 dirs.workspace = true
 pollster.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 wgpu.workspace = true
 winit.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
