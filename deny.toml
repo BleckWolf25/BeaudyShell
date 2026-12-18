@@ -20,7 +20,6 @@ ignore = [
     # Transitive unmaintained warning from accesskit_unix -> zbus/polling if resolved on Linux.
     "RUSTSEC-2026-0370",
     "RUSTSEC-2026-0371",
-    "RUSTSEC-2026-0372",
 ]
 
 [licenses]
@@ -36,7 +35,6 @@ allow = [
     "CDLA-Permissive-2.0",
     "ISC",
     "MPL-2.0",
-    "OpenSSL",
     "Unicode-3.0",
     "Unlicense",
     "Zlib",
