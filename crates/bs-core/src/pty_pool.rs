@@ -1,6 +1,6 @@
 //! @file `pty_pool.rs`
 //!
-//! @version 0.3.1
+//! @version 0.4.0
 //! @author `BleckWolf25`
 //! @license MIT
 //!
@@ -13,12 +13,13 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
-use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use crate::error::CoreError;
 use crate::osc::{TerminalEvent, VtStreamParser};
@@ -107,7 +108,13 @@ pub trait BackendDriver {
 struct BackendSession {
     master: Box<dyn MasterPty + Send>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// Child shell process id, captured at spawn for console interrupts.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    child_pid: Option<u32>,
+    /// Set by [`PortablePtyPool::shutdown`] so the exit watcher kills the child.
+    kill_switch: Arc<AtomicBool>,
     _reader_thread: JoinHandle<()>,
+    _watcher_thread: JoinHandle<()>,
 }
 
 /// Parameters moved into the background `PTY` reader thread.
@@ -117,6 +124,15 @@ struct ReaderThreadArgs {
     event_tx: Sender<BackendEvent>,
     wake_hook: Option<WakeCallback>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
+}
+
+/// Parameters moved into the background child exit watcher thread.
+struct ChildExitWatcherArgs {
+    backend: BackendTarget,
+    child: Box<dyn Child + Send + Sync>,
+    event_tx: Sender<BackendEvent>,
+    wake_hook: Option<WakeCallback>,
+    kill_switch: Arc<AtomicBool>,
 }
 
 /// Spawn context passed to [`spawn_backend_session`].
@@ -226,17 +242,27 @@ impl BackendDriver for PortablePtyPool {
         let Some(session) = self.sessions.get(backend) else {
             return Ok(());
         };
-        let mut writer = session
-            .writer
-            .lock()
-            .map_err(|_| CoreError::ChannelClosed)?;
-        writer
-            .write_all(&[0x03])
-            .and_then(|()| writer.flush())
-            .map_err(|err| CoreError::PtyIo {
-                backend: backend.stable_id(),
-                reason: err.to_string(),
-            })
+        {
+            let mut writer = session
+                .writer
+                .lock()
+                .map_err(|_| CoreError::ChannelClosed)?;
+            writer
+                .write_all(&[0x03])
+                .and_then(|()| writer.flush())
+                .map_err(|err| CoreError::PtyIo {
+                    backend: backend.stable_id(),
+                    reason: err.to_string(),
+                })?;
+        }
+        // A raw `0x03` byte only reaches `PSReadLine`; while a command runs, the
+        // child shell (spawned in its own process group) ignores the synthesized
+        // `CTRL_C_EVENT`. Deliver the console control event directly instead.
+        #[cfg(windows)]
+        if let Some(pid) = session.child_pid {
+            send_windows_console_interrupt(pid);
+        }
+        Ok(())
     }
 
     fn send_raw_bytes(&mut self, backend: &BackendTarget, bytes: &[u8]) -> Result<(), CoreError> {
@@ -285,8 +311,9 @@ impl BackendDriver for PortablePtyPool {
 
     fn shutdown(&mut self) {
         for (_, session) in self.sessions.drain() {
+            session.kill_switch.store(true, Ordering::SeqCst);
             if let Ok(mut writer) = session.writer.lock() {
-                let _ = writer.write_all(b"exit\n");
+                let _ = writer.write_all(b"exit\r\n");
                 let _ = writer.flush();
             }
         }
@@ -310,14 +337,21 @@ fn spawn_backend_session(args: SpawnArgs<'_>) -> Result<BackendSession, CoreErro
             reason: err.to_string(),
         })?;
 
+    // The "ignore `Ctrl+C`" flag is inherited across `CreateProcess`: a host
+    // that ignores `Ctrl+C` would pass that state to the shell, which would
+    // then ignore the `CTRL_C_EVENT` behind the raw `0x03` interrupt byte.
+    #[cfg(windows)]
+    let _ = bs_win32::ensure_ctrl_c_delivery();
+
     let cmd = build_shell_command(backend, args.cwd);
-    let _child = pair
+    let child = pair
         .slave
         .spawn_command(cmd)
         .map_err(|err| CoreError::PtySpawn {
             backend: backend.stable_id(),
             reason: err.to_string(),
         })?;
+    let child_pid = child.process_id();
     // Drop the slave handle immediately so EOF fires when the child exits.
     drop(pair.slave);
 
@@ -346,8 +380,8 @@ fn spawn_backend_session(args: SpawnArgs<'_>) -> Result<BackendSession, CoreErro
     let reader_args = ReaderThreadArgs {
         backend: backend.clone(),
         reader,
-        event_tx: args.event_tx,
-        wake_hook: args.wake_hook,
+        event_tx: args.event_tx.clone(),
+        wake_hook: args.wake_hook.clone(),
         writer: Arc::clone(&writer),
     };
     let reader_thread = thread::Builder::new()
@@ -358,10 +392,31 @@ fn spawn_backend_session(args: SpawnArgs<'_>) -> Result<BackendSession, CoreErro
             source: err,
         })?;
 
+    // `ConPTY` output pipes do not reliably EOF when the client shell exits, so a
+    // dedicated watcher polls the child handle and emits `Exited` directly.
+    let kill_switch = Arc::new(AtomicBool::new(false));
+    let watcher_args = ChildExitWatcherArgs {
+        backend: backend.clone(),
+        child,
+        event_tx: args.event_tx,
+        wake_hook: args.wake_hook,
+        kill_switch: Arc::clone(&kill_switch),
+    };
+    let watcher_thread = thread::Builder::new()
+        .name(format!("bs-pty-watch-{}", backend.stable_id()))
+        .spawn(move || run_child_exit_watcher(watcher_args))
+        .map_err(|err| CoreError::Io {
+            context: "spawning child exit watcher thread",
+            source: err,
+        })?;
+
     Ok(BackendSession {
         master: pair.master,
         writer,
+        child_pid,
+        kill_switch,
         _reader_thread: reader_thread,
+        _watcher_thread: watcher_thread,
     })
 }
 
@@ -426,6 +481,61 @@ fn notify_wake(wake_hook: Option<&WakeCallback>) {
     }
 }
 
+// ---------- WINDOWS CONSOLE INTERRUPT
+/// Delivers a `CTRL_C_EVENT` to the child shell's process group on Windows.
+///
+/// See [`bs_win32::send_console_interrupt`]: the raw `0x03` byte written above
+/// only reaches `PSReadLine`, while the child spawned with
+/// `CREATE_NEW_PROCESS_GROUP` ignores the synthesized event while a command
+/// runs. This is the no-`unsafe` bridge to the small `FFI` helper crate.
+#[cfg(windows)]
+fn send_windows_console_interrupt(child_pid: u32) {
+    // Best-effort: when the event cannot be delivered (child already gone) the
+    // shell keeps running and the user can interrupt again.
+    let _ = bs_win32::send_console_interrupt(child_pid);
+}
+
+/// Polls the child shell until it terminates and emits [`BackendEvent::Exited`].
+///
+/// Honors the kill switch so [`PortablePtyPool::shutdown`] can terminate a child
+/// that ignores a graceful exit request.
+fn run_child_exit_watcher(mut args: ChildExitWatcherArgs) {
+    loop {
+        match args.child.try_wait() {
+            Ok(Some(status)) => {
+                let reason = format!("child exited with code {}", status.exit_code());
+                let _ = args.event_tx.send(BackendEvent::Exited {
+                    backend: args.backend,
+                    reason,
+                });
+                notify_wake(args.wake_hook.as_ref());
+                break;
+            }
+            Ok(None) => {
+                if args.kill_switch.load(Ordering::SeqCst) {
+                    let _ = args.child.kill();
+                    let _ = args.child.wait();
+                    let _ = args.event_tx.send(BackendEvent::Exited {
+                        backend: args.backend,
+                        reason: String::from("child killed during pool shutdown"),
+                    });
+                    notify_wake(args.wake_hook.as_ref());
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            Err(err) => {
+                let _ = args.event_tx.send(BackendEvent::Exited {
+                    backend: args.backend,
+                    reason: err.to_string(),
+                });
+                notify_wake(args.wake_hook.as_ref());
+                break;
+            }
+        }
+    }
+}
+
 /// Resolves `pwsh.exe` when installed on Windows, falling back to `powershell.exe`.
 fn resolve_pwsh_executable() -> &'static str {
     if !cfg!(windows) {
@@ -446,7 +556,20 @@ fn build_shell_command(backend: &BackendTarget, cwd: &Path) -> CommandBuilder {
     let mut cmd = match backend {
         BackendTarget::Pwsh => {
             let mut c = CommandBuilder::new(resolve_pwsh_executable());
-            c.args(["-NoLogo", "-NoProfile"]);
+            // Prompt suppression lives on the command line: a written init
+            // paste can be swallowed by `PSReadLine` before it reads input.
+            c.args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NoExit",
+                "-Command",
+                "function global:prompt { '' }",
+            ]);
+            c
+        }
+        BackendTarget::Cmd => {
+            let mut c = CommandBuilder::new("cmd.exe");
+            c.args(["/Q", "/K", "@echo off"]);
             c
         }
         BackendTarget::Wsl { distro } => {
@@ -457,14 +580,13 @@ fn build_shell_command(backend: &BackendTarget, cwd: &Path) -> CommandBuilder {
             }
             c
         }
-        BackendTarget::Cmd => {
-            let mut c = CommandBuilder::new("cmd.exe");
-            c.arg("/Q");
-            c
-        }
         BackendTarget::Bash => {
             let mut c = CommandBuilder::new("bash");
             c.args(["--noprofile", "--norc"]);
+            // Empty `PS1`/`PS2` from the environment suppress the prompts
+            // without a written init line.
+            c.env("PS1", "");
+            c.env("PS2", "");
             c
         }
     };

@@ -1,12 +1,13 @@
 //! @file `wrapper.rs`
 //!
-//! @version 0.1.0
+//! @version 0.2.0
 //! @author `BleckWolf25`
 //! @license MIT
 //!
 //! @summary Shell startup initialization and `ConPTY`-safe command marker wrapping.
 //!
 //! @since 14/12/2026
+//! @updated 14/12/2026
 
 // ---------- IMPORTS
 use crate::types::BackendTarget;
@@ -14,13 +15,16 @@ use crate::types::BackendTarget;
 // ---------- FUNCTIONS
 /// Returns an optional one-shot shell initialization string run right after session spawn.
 ///
-/// Suppressing native child prompts keeps `ConPTY`/`PTY` streams clean inside atomic blocks.
+/// Only `wsl` needs a written init line: its environment cannot be seeded from
+/// the Windows side. `pwsh` suppresses its prompt via `-NoExit -Command`, `cmd`
+/// via `/K`, and `bash` inherits empty `PS1`/`PS2` from the environment — all
+/// of which avoids a startup paste that `PSReadLine` may swallow or strand in a
+/// continuation buffer.
 #[must_use]
 pub const fn session_init_command(backend: &BackendTarget) -> Option<&'static str> {
     match backend {
-        BackendTarget::Pwsh => Some("function global:prompt { '' }\r\n"),
-        BackendTarget::Cmd => Some("@echo off\r\n"),
-        BackendTarget::Wsl { .. } | BackendTarget::Bash => Some("export PS1='' PS2=''\n"),
+        BackendTarget::Pwsh | BackendTarget::Cmd | BackendTarget::Bash => None,
+        BackendTarget::Wsl { .. } => Some("export PS1='' PS2=''\n"),
     }
 }
 
@@ -31,17 +35,30 @@ pub const fn session_init_command(backend: &BackendTarget) -> Option<&'static st
 #[must_use]
 pub fn wrap_command_with_markers(backend: &BackendTarget, command: &str, seq: u64) -> String {
     let clean = command.trim_end_matches(['\r', '\n']);
+    // A bare `exit` must reach the shell unwrapped: pwsh catches the exit
+    // exception inside the marker `try` block, which strands the session
+    // instead of closing it.
+    if clean.eq_ignore_ascii_case("exit") {
+        let newline = if backend.is_posix() { "\n" } else { "\r\n" };
+        return format!("{clean}{newline}");
+    }
     match backend {
         BackendTarget::Pwsh => {
             let body = strip_trailing_comment(clean);
+            // The end marker lives in a `finally` block: `Ctrl+C` stops the
+            // pipeline without unwinding `catch`, so only `finally` still runs
+            // and the session keeps reporting a finish marker after an
+            // interrupt (reported as exit code 130).
             format!(
                 "Write-Host \"__BS$([char]67):{seq}__\"; \
                  $global:LASTEXITCODE = 0; \
+                 $bsOk = $null; \
                  try {{ {body}; $bsOk = $? }} \
-                 catch {{ [Console]::Error.WriteLine($_.Exception.Message); $bsOk = $false }}; \
-                 $bsEc = if ($LASTEXITCODE) {{ $LASTEXITCODE }} elseif ($bsOk) {{ 0 }} else {{ 1 }}; \
+                 catch {{ [Console]::Error.WriteLine($_.Exception.Message); $bsOk = $false }} \
+                 finally {{ \
+                 $bsEc = if ($null -eq $bsOk) {{ 130 }} elseif ($LASTEXITCODE) {{ $LASTEXITCODE }} elseif ($bsOk) {{ 0 }} else {{ 1 }}; \
                  Write-Host \"\"; \
-                 Write-Host \"__BS$([char]68):{seq}:${{bsEc}}:$($PWD.Path)__\"\r\n"
+                 Write-Host \"__BS$([char]68):{seq}:${{bsEc}}:$($PWD.Path)__\" }}\r\n"
             )
         }
         BackendTarget::Cmd => {
@@ -124,6 +141,16 @@ mod tests {
         assert!(pwsh_cmd.contains("${bsEc}"));
     }
 
+    #[test]
+    fn emits_pwsh_end_marker_from_finally_so_interrupts_still_report() {
+        let pwsh_cmd = wrap_command_with_markers(&BackendTarget::Pwsh, "Start-Sleep 5", 11);
+        assert!(pwsh_cmd.contains("finally"));
+        assert!(pwsh_cmd.contains("$null -eq $bsOk) { 130 }"));
+        // The marker emission must sit inside the `finally` braces, after the
+        // catch clause, with no code between `}` and `finally`.
+        assert!(pwsh_cmd.contains("} \n finally") || pwsh_cmd.contains("} finally"));
+    }
+
     // EDGE CASES
     #[test]
     fn strips_unquoted_comments_and_uses_unconditional_cmd_separator() {
@@ -137,5 +164,19 @@ mod tests {
 
         let bg_bash = wrap_command_with_markers(&BackendTarget::Bash, "sleep 1 &", 4);
         assert!(!bg_bash.contains("&;"));
+    }
+
+    #[test]
+    fn passes_a_bare_exit_through_unwrapped_so_pwsh_sessions_can_close() {
+        for backend in [BackendTarget::Pwsh, BackendTarget::Bash, BackendTarget::Cmd] {
+            let wrapped = wrap_command_with_markers(&backend, "exit", 5);
+            assert!(
+                !wrapped.contains("__BS") && !wrapped.contains("__BSD"),
+                "exit must not be wrapped for {backend:?}: {wrapped}"
+            );
+        }
+        // `exit` as part of a larger line keeps the normal marker wrapping.
+        let compound = wrap_command_with_markers(&BackendTarget::Pwsh, "exit 1", 6);
+        assert!(compound.contains("__BS"));
     }
 }

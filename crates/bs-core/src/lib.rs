@@ -20,6 +20,7 @@ pub mod path_bridge;
 pub mod pty_pool;
 pub mod types;
 pub mod wrapper;
+pub mod wsl;
 
 // ---------- RE-EXPORTS
 pub use error::CoreError;
@@ -28,6 +29,8 @@ pub use path_bridge::{translate_command_paths, windows_to_wsl, wsl_to_windows};
 pub use pty_pool::{BackendDriver, BackendEvent, PortablePtyPool, PtySizeSpec, WakeCallback};
 pub use types::{
     AnsiColor, AnsiStyle, BackendTarget, BlockId, BlockIdGenerator, Clock, CommandBlock,
-    CommandStatus, FakeClock, OutputStyleSpan, SessionId, SystemClock, detect_git_branch,
+    CommandStatus, FakeClock, MouseReporting, MouseReportingMode, OutputStyleSpan, SessionId,
+    SystemClock, detect_git_branch,
 };
 pub use wrapper::{wrap_command_with_markers, wrap_command_with_osc133};
+pub use wsl::detect_wsl_distros;

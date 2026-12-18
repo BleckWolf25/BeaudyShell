@@ -25,5 +25,8 @@ serde.workspace = true
 thiserror.workspace = true
 vte.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+bs-win32.workspace = true
+
 [lints]
 workspace = true

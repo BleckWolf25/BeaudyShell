@@ -103,6 +103,15 @@ pub enum AnsiColor {
     BrightCyan,
     /// Bright white (`97`).
     BrightWhite,
+    /// Direct 24-bit RGB color (`38;2;r;g;b` / `48;2;r;g;b`).
+    Rgb {
+        /// Red channel (`0..=255`).
+        r: u8,
+        /// Green channel (`0..=255`).
+        g: u8,
+        /// Blue channel (`0..=255`).
+        b: u8,
+    },
 }
 
 /// Minimal `SGR` text styling extracted from terminal output streams.
@@ -112,6 +121,29 @@ pub struct AnsiStyle {
     pub fg: Option<AnsiColor>,
     /// Bold emphasis flag (`CSI 1m`).
     pub bold: bool,
+}
+
+/// Pointer-reporting granularity a `TUI` requests through `CSI ? 1000/1002/1003 h`.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Deserialize, Serialize)]
+pub enum MouseReportingMode {
+    /// No pointer reporting (`CSI ? 1000l` and friends).
+    #[default]
+    Disabled,
+    /// Button press/release reporting (`CSI ? 1000h`).
+    PressRelease,
+    /// Press/release plus drag-while-held reporting (`CSI ? 1002h`).
+    ButtonEvent,
+    /// All pointer motion reporting (`CSI ? 1003h`).
+    AnyEvent,
+}
+
+/// Full pointer-reporting configuration negotiated with a `TUI`.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Deserialize, Serialize)]
+pub struct MouseReporting {
+    /// Active reporting granularity.
+    pub mode: MouseReportingMode,
+    /// Whether the `TUI` requested `SGR` extended coordinates (`CSI ? 1006h`).
+    pub sgr_coords: bool,
 }
 
 /// Byte range within [`CommandBlock::output`] carrying an [`AnsiStyle`].
@@ -318,6 +350,18 @@ impl BackendTarget {
         }
     }
 
+    /// Returns a short session label for `UI` tab strips (`"WSL Ubuntu-24.04"`, `"PWSH"`).
+    ///
+    /// Unlike [`Self::badge_label`] the `WSL` variant names its distribution, so two
+    /// concurrently open `WSL` tabs stay distinguishable.
+    #[must_use]
+    pub fn tab_label(&self) -> String {
+        match self {
+            Self::Wsl { distro } => format!("WSL {distro}"),
+            other => other.badge_label().to_string(),
+        }
+    }
+
     /// Returns the canonical database identifier stored in `SQLite`.
     #[must_use]
     pub fn stable_id(&self) -> String {
@@ -467,6 +511,20 @@ mod tests {
     };
 
     // HAPPY PATH
+    #[test]
+    fn derives_tab_labels_that_name_the_wsl_distribution() {
+        assert_eq!(BackendTarget::Pwsh.tab_label(), "PWSH");
+        assert_eq!(BackendTarget::Cmd.tab_label(), "CMD");
+        assert_eq!(BackendTarget::Bash.tab_label(), "BASH");
+        assert_eq!(
+            BackendTarget::Wsl {
+                distro: String::from("Ubuntu-24.04")
+            }
+            .tab_label(),
+            "WSL Ubuntu-24.04"
+        );
+    }
+
     #[test]
     fn parses_backend_prefixes_and_coalesces_ansi_spans() -> Result<(), CoreError> {
         let parsed = BackendTarget::parse_prefix("wsl: ls -la");

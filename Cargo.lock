@@ -548,6 +548,7 @@ dependencies = [
 name = "bs-core"
 version = "1.0.0-alpha.1"
 dependencies = [
+ "bs-win32",
  "portable-pty",
  "serde",
  "thiserror 2.0.21",
@@ -593,12 +594,20 @@ dependencies = [
  "cosmic-text",
  "dirs",
  "pollster",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
+ "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "wgpu",
  "winit",
 ]
+
+[[package]]
+name = "bs-win32"
+version = "1.0.0-alpha.1"
 
 [[package]]
 name = "bumpalo"

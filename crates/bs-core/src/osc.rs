@@ -12,7 +12,7 @@
 // ---------- IMPORTS
 use vte::{Params, Parser, Perform};
 
-use crate::types::{AnsiColor, AnsiStyle};
+use crate::types::{AnsiColor, AnsiStyle, MouseReporting, MouseReportingMode};
 
 // ---------- CONSTANTS
 /// Prefix of in-band command-executed sentinel lines emitted alongside `OSC 133;C`.
@@ -20,6 +20,13 @@ const SENTINEL_START_PREFIX: &str = "__BSC:";
 
 /// Prefix of in-band command-finished sentinel lines emitted alongside `OSC 133;D`.
 const SENTINEL_END_PREFIX: &str = "__BSD:";
+
+/// Private mode bit for `CSI ? 1000h` (press/release reporting).
+const MOUSE_MODE_PRESS_RELEASE: u8 = 0b001;
+/// Private mode bit for `CSI ? 1002h` (button-event / drag reporting).
+const MOUSE_MODE_BUTTON_EVENT: u8 = 0b010;
+/// Private mode bit for `CSI ? 1003h` (any-motion reporting).
+const MOUSE_MODE_ANY_EVENT: u8 = 0b100;
 
 // ---------- TYPES
 /// Semantic events emitted from raw `ConPTY`/`PTY` byte streams.
@@ -47,6 +54,8 @@ pub enum TerminalEvent {
     AltScreenEntered,
     /// Alternate screen buffer exited (`\x1b[?1049l` / `47l` / `1047l`).
     AltScreenExited,
+    /// Pointer reporting reconfigured by the application (`CSI ? 1000/1002/1003/1006 h/l`).
+    MouseReportingChanged(MouseReporting),
     /// Terminal window title update (`OSC 0` / `OSC 2`).
     TitleChanged(String),
     /// Device Status Report request (`CSI 6n`) expecting a cursor-position reply.
@@ -67,6 +76,10 @@ struct EventCollector {
     current_style: AnsiStyle,
     events: Vec<TerminalEvent>,
     alt_screen_active: bool,
+    /// Enabled `CSI ? 1000/1002/1003` private mode bits.
+    mouse_mode_bits: u8,
+    /// Whether `CSI ? 1006h` (`SGR` extended coordinates) is enabled.
+    mouse_sgr_coords: bool,
 }
 
 /// Classification result of scanning a potential in-band sentinel token.
@@ -211,24 +224,62 @@ impl EventCollector {
     }
 
     /// Handles `DEC` private mode sequences (`CSI ? ... h/l`).
+    ///
+    /// Pointer modes `1000`/`1002`/`1003` are tracked as independent bits, matching
+    /// `xterm`: `1002` implies `1000`, `1003` implies both, and the reported
+    /// [`MouseReporting`] is the finest bit still set.
     fn handle_dec_private_csi(&mut self, params: &Params, action: char) {
-        let is_alt_screen = params
-            .iter()
-            .flatten()
-            .any(|&mode| matches!(mode, 1049 | 1047 | 47));
-        if !is_alt_screen {
-            return;
+        let modes: Vec<u16> = params.iter().flatten().copied().collect();
+
+        let is_alt_screen = modes.iter().any(|&mode| matches!(mode, 1049 | 1047 | 47));
+        if is_alt_screen {
+            match action {
+                'h' => {
+                    self.alt_screen_active = true;
+                    self.push_event(TerminalEvent::AltScreenEntered);
+                }
+                'l' => {
+                    self.alt_screen_active = false;
+                    self.push_event(TerminalEvent::AltScreenExited);
+                }
+                _ => {}
+            }
         }
-        match action {
-            'h' => {
-                self.alt_screen_active = true;
-                self.push_event(TerminalEvent::AltScreenEntered);
+
+        let previous = self.mouse_reporting();
+        for &mode in &modes {
+            match (action, mode) {
+                ('h', 1000) => self.mouse_mode_bits |= MOUSE_MODE_PRESS_RELEASE,
+                ('h', 1002) => self.mouse_mode_bits |= MOUSE_MODE_BUTTON_EVENT,
+                ('h', 1003) => self.mouse_mode_bits |= MOUSE_MODE_ANY_EVENT,
+                ('h', 1006) => self.mouse_sgr_coords = true,
+                ('l', 1000) => self.mouse_mode_bits &= !MOUSE_MODE_PRESS_RELEASE,
+                ('l', 1002) => self.mouse_mode_bits &= !MOUSE_MODE_BUTTON_EVENT,
+                ('l', 1003) => self.mouse_mode_bits &= !MOUSE_MODE_ANY_EVENT,
+                ('l', 1006) => self.mouse_sgr_coords = false,
+                _ => {}
             }
-            'l' => {
-                self.alt_screen_active = false;
-                self.push_event(TerminalEvent::AltScreenExited);
-            }
-            _ => {}
+        }
+        let next = self.mouse_reporting();
+        if next != previous {
+            self.push_event(TerminalEvent::MouseReportingChanged(next));
+        }
+    }
+
+    /// Derives the effective [`MouseReporting`] from the enabled private mode bits.
+    fn mouse_reporting(&self) -> MouseReporting {
+        let mode = if self.mouse_mode_bits & MOUSE_MODE_ANY_EVENT != 0 {
+            MouseReportingMode::AnyEvent
+        } else if self.mouse_mode_bits & MOUSE_MODE_BUTTON_EVENT != 0 {
+            MouseReportingMode::ButtonEvent
+        } else if self.mouse_mode_bits & MOUSE_MODE_PRESS_RELEASE != 0 {
+            MouseReportingMode::PressRelease
+        } else {
+            MouseReportingMode::Disabled
+        };
+        MouseReporting {
+            mode,
+            sgr_coords: self.mouse_sgr_coords,
         }
     }
 
@@ -423,16 +474,42 @@ fn apply_sgr_params(mut style: AnsiStyle, params: &Params) -> AnsiStyle {
             30..=37 | 90..=97 => style.fg = sgr_code_to_color(code),
             39 => style.fg = None,
             38 => {
-                // Handle extended 256-color (`38;5;n`) and skip truecolor (`38;2;r;g;b`).
+                // Handle 256-color (`38;5;n`) and truecolor (`38;2;r;g;b`).
                 if flat.get(idx + 1) == Some(&5)
                     && let Some(&palette_idx) = flat.get(idx + 2)
                 {
                     if palette_idx < 16 {
                         style.fg = palette_index_to_color(palette_idx);
+                    } else {
+                        let (r, g, b) = palette_256_to_rgb(palette_idx);
+                        style.fg = Some(AnsiColor::Rgb { r, g, b });
                     }
                     idx += 2;
                 } else if flat.get(idx + 1) == Some(&2) {
+                    if let (Some(&r), Some(&g), Some(&b)) =
+                        (flat.get(idx + 2), flat.get(idx + 3), flat.get(idx + 4))
+                    {
+                        style.fg = Some(AnsiColor::Rgb {
+                            r: r.min(255) as u8,
+                            g: g.min(255) as u8,
+                            b: b.min(255) as u8,
+                        });
+                    }
                     idx += 4;
+                }
+            }
+            48 => {
+                // Background truecolor (`48;2;r;g;b`) — store as fg for now since
+                // AnsiStyle only tracks foreground; full bg support needs renderer work.
+                if flat.get(idx + 1) == Some(&2) {
+                    if let (Some(&r), Some(&g), Some(&b)) =
+                        (flat.get(idx + 2), flat.get(idx + 3), flat.get(idx + 4))
+                    {
+                        let _ = (r, g, b);
+                    }
+                    idx += 4;
+                } else if flat.get(idx + 1) == Some(&5) {
+                    idx += 2;
                 }
             }
             _ => {}
@@ -473,6 +550,31 @@ const fn palette_index_to_color(idx: u16) -> Option<AnsiColor> {
         sgr_code_to_color(90 + (idx - 8))
     } else {
         None
+    }
+}
+
+/// Converts a 256-color palette index to its `(r, g, b)` channels.
+///
+/// Indices `16..232` are the 6×6×6 color cube; `232..256` is the grayscale ramp.
+/// Indices `0..16` are the standard named colors, handled by
+/// [`palette_index_to_color`], so this function returns black for them.
+fn palette_256_to_rgb(idx: u16) -> (u8, u8, u8) {
+    const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+
+    if idx < 16 {
+        (0, 0, 0)
+    } else if idx < 232 {
+        let n = idx - 16;
+        (
+            LEVELS[(n / 36) as usize],
+            LEVELS[((n / 6) % 6) as usize],
+            LEVELS[(n % 6) as usize],
+        )
+    } else if idx < 256 {
+        let gray = (8 + (idx - 232) * 10).min(255) as u8;
+        (gray, gray, gray)
+    } else {
+        (0, 0, 0)
     }
 }
 
@@ -574,6 +676,7 @@ const fn hex_nibble(b: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::{AnsiColor, AnsiStyle, TerminalEvent, VtStreamParser};
+    use crate::types::{MouseReporting, MouseReportingMode};
 
     // HAPPY PATH
     #[test]
@@ -616,6 +719,130 @@ mod tests {
                 TerminalEvent::Text(String::from("\n")),
             ]
         );
+    }
+
+    #[test]
+    fn parses_truecolor_sgr_sequences() {
+        let mut parser = VtStreamParser::new();
+        // The background sequence must be consumed without disturbing the
+        // foreground or emitting a redundant style event (the style is unchanged).
+        let events = parser.advance(b"\x1b[38;2;12;34;56mx\x1b[48;2;200;100;50m\x1b[0m");
+        assert_eq!(
+            events,
+            vec![
+                TerminalEvent::StyleChanged(AnsiStyle {
+                    fg: Some(AnsiColor::Rgb {
+                        r: 12,
+                        g: 34,
+                        b: 56
+                    }),
+                    bold: false,
+                }),
+                TerminalEvent::Text(String::from("x")),
+                TerminalEvent::StyleChanged(AnsiStyle::default()),
+            ]
+        );
+    }
+
+    #[test]
+    fn clamps_out_of_range_truecolor_channels() {
+        let mut parser = VtStreamParser::new();
+        let events = parser.advance(b"\x1b[38;2;300;999;0mx");
+        assert_eq!(
+            events,
+            vec![
+                TerminalEvent::StyleChanged(AnsiStyle {
+                    fg: Some(AnsiColor::Rgb {
+                        r: 255,
+                        g: 255,
+                        b: 0
+                    }),
+                    bold: false,
+                }),
+                TerminalEvent::Text(String::from("x")),
+            ]
+        );
+    }
+
+    #[test]
+    fn converts_256_color_cube_indices_to_rgb() {
+        let mut parser = VtStreamParser::new();
+        // Index 16 is the cube origin (0,0,0); 231 is the cube corner (255,255,255);
+        // 232 is the darkest gray (8,8,8).
+        let events = parser.advance(b"\x1b[38;5;16ma\x1b[38;5;231mb\x1b[38;5;232mc");
+        assert_eq!(
+            events,
+            vec![
+                TerminalEvent::StyleChanged(AnsiStyle {
+                    fg: Some(AnsiColor::Rgb { r: 0, g: 0, b: 0 }),
+                    bold: false,
+                }),
+                TerminalEvent::Text(String::from("a")),
+                TerminalEvent::StyleChanged(AnsiStyle {
+                    fg: Some(AnsiColor::Rgb {
+                        r: 255,
+                        g: 255,
+                        b: 255
+                    }),
+                    bold: false,
+                }),
+                TerminalEvent::Text(String::from("b")),
+                TerminalEvent::StyleChanged(AnsiStyle {
+                    fg: Some(AnsiColor::Rgb { r: 8, g: 8, b: 8 }),
+                    bold: false,
+                }),
+                TerminalEvent::Text(String::from("c")),
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_mouse_reporting_mode_transitions() {
+        let mut parser = VtStreamParser::new();
+        let events = parser.advance(b"\x1b[?1000;1006h\x1b[?1002h\x1b[?1000;1002;1006l");
+        assert_eq!(
+            events,
+            vec![
+                TerminalEvent::MouseReportingChanged(MouseReporting {
+                    mode: MouseReportingMode::PressRelease,
+                    sgr_coords: true,
+                }),
+                TerminalEvent::MouseReportingChanged(MouseReporting {
+                    mode: MouseReportingMode::ButtonEvent,
+                    sgr_coords: true,
+                }),
+                TerminalEvent::MouseReportingChanged(MouseReporting::default()),
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_finer_mouse_mode_when_coarser_one_is_disabled() {
+        let mut parser = VtStreamParser::new();
+        // 1002 and 1003 are independent bits: disabling 1003 falls back to 1002,
+        // and disabling 1002 while 1003 is set keeps AnyEvent.
+        let events = parser.advance(b"\x1b[?1002;1003h\x1b[?1003l\x1b[?1002;1003l");
+        assert_eq!(
+            events,
+            vec![
+                TerminalEvent::MouseReportingChanged(MouseReporting {
+                    mode: MouseReportingMode::AnyEvent,
+                    sgr_coords: false,
+                }),
+                TerminalEvent::MouseReportingChanged(MouseReporting {
+                    mode: MouseReportingMode::ButtonEvent,
+                    sgr_coords: false,
+                }),
+                TerminalEvent::MouseReportingChanged(MouseReporting::default()),
+            ]
+        );
+    }
+
+    #[test]
+    fn does_not_emit_mouse_event_for_unrelated_private_modes() {
+        let mut parser = VtStreamParser::new();
+        let events = parser.advance(b"\x1b[?25h\x1b[?1049h");
+        assert_eq!(events, vec![TerminalEvent::AltScreenEntered,]);
     }
 
     // EDGE CASES

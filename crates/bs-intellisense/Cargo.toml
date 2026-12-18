@@ -20,7 +20,7 @@ authors.workspace = true
 description = "Tree-sitter live AST highlighter, SQLite FTS5 history, and --help flag cache."
 
 [dependencies]
-bs-core = { path = "../bs-core" }
+bs-core = { path = "../bs-core", version = "1.0.0-alpha.1" }
 dirs.workspace = true
 rusqlite.workspace = true
 thiserror.workspace = true
