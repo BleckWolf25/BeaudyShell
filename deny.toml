@@ -16,11 +16,6 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
-ignore = [
-    # Transitive unmaintained warning from accesskit_unix -> zbus/polling if resolved on Linux.
-    "RUSTSEC-2026-0370",
-    "RUSTSEC-2026-0371",
-]
 
 [licenses]
 version = 2

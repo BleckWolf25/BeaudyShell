@@ -27,7 +27,7 @@ jobs:
         permissions:
             contents: read
         steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
 
@@ -53,13 +53,10 @@ jobs:
                     libatk1.0-dev pkg-config
 
             - name: Install pinned Rust toolchain from rust-toolchain.toml
-              uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f
+              uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
               with:
                   cache: false
                   targets: ${{ matrix.target }}
-
-            - name: Cache Cargo registry and build target
-              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
 
             - name: Build release binary
               shell: bash

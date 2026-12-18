@@ -21,6 +21,7 @@
 //! @since 14/12/2026
 //! @updated 14/12/2026
 
+#![cfg(windows)]
 #![warn(missing_docs)]
 
 // ---------- CONSTANTS

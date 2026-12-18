@@ -1,0 +1,12 @@
+# Normalise line endings in the repository and in every checkout.
+# rustfmt is configured with `newline_style = "Unix"` and fails on CRLF files.
+* text=auto eol=lf
+
+# Binary assets stay untouched.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.wasm binary
+*.rgba binary
