@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - **ConPTY output deadlock (`bs-core`)**: Windows `ConPTY` stalls all backend output until its `CSI 6n` device-status handshake is answered. `VtStreamParser` now surfaces `TerminalEvent::CursorPositionRequested` and the PTY reader thread replies with a cursor-position report, unblocking `pwsh`, `wsl`, and `cmd` backends. Previously every dispatched command hung in the `running` state with no streamed output.
 - **TUI pass-through on `ConPTY` (`bs-core`)**: `ConPTY` strips the alternate-screen sequences (`CSI ?1049h/l`), so the spec's alt-screen trigger never fired and keystrokes never reached full-screen apps like `top` or `vim`. TUI mode is now detected from two-parameter absolute CUP sequences (the signature of full-screen redraws) and ends when the wrapped command completes.
 - **Stuck TUI state (`bs-ui`)**: `alt_screen_active` now clears when a command finishes, preventing raw key forwarding from lingering after a TUI exits.
+- **Unsupported config keys (`bs-ui`)**: `~/.beaudy.toml` files carrying tables this build no longer reads (e.g. a legacy `[aliases]`) no longer fail the whole parse. Unknown keys are skipped and logged at info level while every valid setting still applies.
 
 ### Changed
 
@@ -23,6 +24,15 @@ All notable changes to this project will be documented in this file.
 - **`bs-intellisense`**: `Tree-sitter` Bash and PowerShell live AST syntax analyzer, `--bs-crimson` destructive command guardrails, `--bs-amber` missing path checks, `SQLite` `WAL` + `FTS5` command block history store, and `--help` Argument Lens flag cache.
 - **`bs-plugin`**: Sandboxed `Extism` WebAssembly plugin host with host-disallowed isolation, memory caps, and timeouts.
 - **`bs-ui`**: `wgpu` + `cosmic-text` Tactile Hardware Console renderer, Telemetry Dock layout engine, `AccessKit` semantic tree with `250ms` stream debounce, and `beaudyshell` desktop binary.
+- **True-color ANSI (`bs-core`)**: `AnsiColor::Rgb` carries 24-bit `SGR` colors (`38;2;r;g;b`) through the parser and into the renderer, and the `256`-color cube/grayscale ramps are now expanded to exact RGB instead of snapping to the named palette.
+- **Mouse reporting for TUI apps (`bs-core`, `bs-ui`)**: `DECSET 1000/1002/1003/1006` are tracked as an independent bitfield that surfaces as `TerminalEvent::MouseReportingChanged`; while an alternate-screen app is running, presses, drags, hovers, aux buttons, and the wheel are forwarded as X11/SGR mouse packets in cell coordinates.
+- **Multi-session tabs (`bs-ui`)**: a tab strip in the titlebar gives every tab its own `CockpitState` and `PTY` pool (`Ctrl+T` new, `Ctrl+Shift+W` close, `Ctrl+Tab`/`Ctrl+Shift+Tab` cycle); tab titles follow the focused tab's backend, and background tabs keep draining their own output.
+- **Tab close affordances (`bs-ui`)**: every tab chip carries a `×` close zone that lights crimson on hover, and middle-clicking a chip closes it — alongside `Ctrl+Shift+W`, while plain `Ctrl+W` keeps its delete-word meaning.
+- **Tab strip overflow (`bs-ui`)**: the strip is capped at 45% of the window bar, chips shrink to a 40px minimum with ellipsized labels, and when tabs stop fitting the strip windows around the focused tab with `…N`/`N…` hidden counters. The status readout keeps its own reserved band and disappears on narrow bars instead of overlapping the pills.
+- **`WSL` distro auto-detection (`bs-core`, `bs-ui`)**: `detect_wsl_distros` queries `wsl.exe --list --quiet` (handling `UTF-16LE` redirected output) off-thread at startup and merges the result with the configured `wsl_distros`, so a fresh machine offers every installed distribution without editing `~/.beaudy.toml`.
+- **Built-in `beaudy:` meta-commands (`bs-ui`)**: `beaudy:help`, `beaudy:session`, `beaudy:config`, `beaudy:theme [size]`, and `beaudy:version` are answered by the cockpit itself and rendered as an ordinary block instead of being dispatched to a shell.
+- **Meta-command autocompletion (`bs-ui`)**: a partial `beaudy:` line now ghosts the completion its built-in names still agree on — and, once `beaudy:help` carries an argument, its topic list — accepted with `Tab`/`Right` like any other ghost. History and path completion stand down on those lines so they can never offer a filename where a command name belongs.
+- **Automatic GitHub release updater (`bs-ui`)**: BeaudyShell can check for newer releases on GitHub and, when available, download the asset and replace the running executable via a PowerShell helper that waits for the parent process to exit before swapping binaries. Run with `beaudyshell --check-update` or `beaudyshell --update`. The updater can also be triggered automatically through CI pipelines.
 
 ## [0.2.1] - 24/07/2026
 
