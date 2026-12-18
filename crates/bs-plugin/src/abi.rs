@@ -1,13 +1,10 @@
 //! @file `abi.rs`
 //!
-//! @version 0.1.0
+//! @version 0.2.0
 //! @author `BleckWolf25`
 //! @license MIT
 //!
 //! @summary `JSON` ABI contracts and sandbox resource limits for `BeaudyShell` plugins.
-//!
-//! @since 13/12/2026
-//! @updated 14/12/2026
 // ---------- IMPORTS
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +20,7 @@ pub enum PluginCapability {
 }
 
 /// Sandbox execution limits enforced on every loaded `Extism` manifest.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct PluginConfig {
     /// Maximum linear `Wasm` memory in `64 KiB` pages.
     pub max_memory_pages: u32,
@@ -34,7 +31,7 @@ pub struct PluginConfig {
 }
 
 /// Context serialized to `bs_render_prompt`.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
 pub struct PromptContext {
     /// Active backend badge (`"pwsh"`, `"wsl:ubuntu"`, `"cmd"`, `"bash"`).
     pub backend: String,
@@ -45,7 +42,7 @@ pub struct PromptContext {
 }
 
 /// Rendered prompt badge returned from `bs_render_prompt`.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
 pub struct PromptSegment {
     /// Display text for the custom prompt segment.
     pub text: String,
@@ -54,7 +51,7 @@ pub struct PromptSegment {
 }
 
 /// Block snapshot serialized to `bs_annotate_block`.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
 pub struct BlockRenderInput {
     /// Executed command string.
     pub command_text: String,
@@ -67,7 +64,7 @@ pub struct BlockRenderInput {
 }
 
 /// Custom annotation returned by a block renderer plugin.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
 pub struct BlockAnnotation {
     /// Concise badge text displayed alongside block metadata.
     pub badge: String,
@@ -76,7 +73,7 @@ pub struct BlockAnnotation {
 }
 
 /// Metadata summary for a loaded plugin.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct PluginSummary {
     /// Plugin name derived from filename or registration.
     pub name: String,
