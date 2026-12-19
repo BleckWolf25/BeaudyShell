@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ---
 
-## [Unreleased]
+## [1.0.0-alpha.1] - 19/12/2026
 
 ### Fixed
 
