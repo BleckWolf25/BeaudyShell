@@ -27,6 +27,9 @@ const LIST_QUIET_ARGS: [&str; 2] = ["--list", "--quiet"];
 /// Header line emitted by `wsl.exe` builds that ignore `--quiet`.
 const LIST_HEADER_PREFIX: &str = "Windows Subsystem for Linux";
 
+/// Notice printed by `wsl.exe --list` when this host has no distribution.
+const NO_DISTROS_PREFIX: &str = "Windows Subsystem for Linux has no installed distributions";
+
 /// `UTF-16LE` byte-order mark written by `wsl.exe` when its output is redirected.
 const UTF16_LE_BOM: [u8; 2] = [0xFF, 0xFE];
 
@@ -56,7 +59,13 @@ pub fn detect_wsl_distros() -> Vec<String> {
 /// `* ` default-distro marker is stripped.
 #[must_use]
 pub fn parse_wsl_distro_list(bytes: &[u8]) -> Vec<String> {
-    decode_wsl_output(bytes)
+    let decoded = decode_wsl_output(bytes);
+    // `wsl.exe` can report "no installed distributions" on stdout with exit
+    // code 0; its help lines must not turn into fake distribution names.
+    if decoded.contains(NO_DISTROS_PREFIX) {
+        return Vec::new();
+    }
+    decoded
         .lines()
         .map(|line| line.trim().trim_start_matches("* ").trim())
         .filter(|line| !line.is_empty() && !line.starts_with(LIST_HEADER_PREFIX))
@@ -137,6 +146,21 @@ mod tests {
         assert_eq!(parse_wsl_distro_list(b"\r\n\r\n"), Vec::<String>::new());
         assert_eq!(
             parse_wsl_distro_list(b"Windows Subsystem for Linux Distributions:\n"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn returns_no_names_when_wsl_reports_no_installed_distributions() {
+        let bytes = utf16le_with_bom(
+            "Windows Subsystem for Linux has no installed distributions.\r\n\
+             You can resolve this by installing a distribution with the instructions below:\r\n\
+             Use 'wsl.exe --list --online' to list available distributions\r\n\
+             and 'wsl.exe --install <Distro>' to install.\r\n",
+        );
+        assert_eq!(parse_wsl_distro_list(&bytes), Vec::<String>::new());
+        assert_eq!(
+            parse_wsl_distro_list(b"Windows Subsystem for Linux has no installed distributions.\nYou can resolve this by installing a distribution\n"),
             Vec::<String>::new()
         );
     }

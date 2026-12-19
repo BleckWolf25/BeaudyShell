@@ -76,9 +76,15 @@ pub fn wrap_command_with_markers(backend: &BackendTarget, command: &str, seq: u6
             } else {
                 ";"
             };
+            // `Ctrl+C` kills the foreground job and makes `bash` drop the rest
+            // of the command list, so a trailing `printf` would never run. The
+            // `INT` trap emits the finish marker (as exit code 130) instead,
+            // and removes itself so a later idle `Ctrl+C` prints nothing.
             format!(
-                "printf '__BS\\x43:{seq}__\\n'; {body}{sep} \
-                 printf '\\n__BS\\x44:{seq}:%d:%s__\\n' \"$?\" \"$PWD\"\n"
+                "trap 'printf \"\\n__BS\\x44:{seq}:130:%s__\\n\" \"$PWD\"; trap - INT' INT; \
+                 printf '__BS\\x43:{seq}__\\n'; {body}{sep} \
+                 ec=$?; trap - INT; \
+                 printf '\\n__BS\\x44:{seq}:%d:%s__\\n' \"$ec\" \"$PWD\"\n"
             )
         }
     }
@@ -164,6 +170,15 @@ mod tests {
 
         let bg_bash = wrap_command_with_markers(&BackendTarget::Bash, "sleep 1 &", 4);
         assert!(!bg_bash.contains("&;"));
+    }
+
+    #[test]
+    fn emits_posix_end_marker_from_int_trap_so_interrupts_still_report() {
+        let bash_cmd = wrap_command_with_markers(&BackendTarget::Bash, "sleep 60", 12);
+        assert!(bash_cmd.starts_with("trap '"));
+        assert!(bash_cmd.contains("__BS\\x44:12:130:%s__"));
+        assert!(bash_cmd.contains("trap - INT"));
+        assert!(bash_cmd.contains("ec=$?"));
     }
 
     #[test]

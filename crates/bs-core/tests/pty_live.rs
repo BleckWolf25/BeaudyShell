@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use bs_core::{
     BackendDriver, BackendEvent, BackendTarget, PortablePtyPool, PtySizeSpec, TerminalEvent,
+    detect_wsl_distros,
 };
 
 // ---------- CONSTANTS
@@ -136,13 +137,12 @@ fn sleep_command(backend: &BackendTarget) -> &'static str {
     }
 }
 
-/// Returns `true` when a default `WSL` distro is installed and runnable.
+/// Returns `true` when at least one `WSL` distro is installed.
+///
+/// `wsl.exe --status` exits successfully even on a host with no distro, so the
+/// distribution list is the reliable probe.
 fn wsl_available() -> bool {
-    cfg!(windows)
-        && std::process::Command::new("wsl.exe")
-            .arg("--status")
-            .output()
-            .is_ok_and(|output| output.status.success())
+    cfg!(windows) && !detect_wsl_distros().is_empty()
 }
 
 // ---------- TESTS

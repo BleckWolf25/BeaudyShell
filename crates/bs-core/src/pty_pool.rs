@@ -581,8 +581,21 @@ fn build_shell_command(backend: &BackendTarget, cwd: &Path) -> CommandBuilder {
             c
         }
         BackendTarget::Bash => {
-            let mut c = CommandBuilder::new("bash");
-            c.args(["--noprofile", "--norc"]);
+            // A parent that ignored `SIGINT` passes that disposition through
+            // `exec`, which makes `bash` and its children ignore `Ctrl+C`.
+            // GNU `env` restores the default disposition before starting bash.
+            #[cfg(target_os = "linux")]
+            let mut c = {
+                let mut c = CommandBuilder::new("env");
+                c.args(["--default-signal=SIGINT", "bash", "--noprofile", "--norc"]);
+                c
+            };
+            #[cfg(not(target_os = "linux"))]
+            let mut c = {
+                let mut c = CommandBuilder::new("bash");
+                c.args(["--noprofile", "--norc"]);
+                c
+            };
             // Empty `PS1`/`PS2` from the environment suppress the prompts
             // without a written init line.
             c.env("PS1", "");
