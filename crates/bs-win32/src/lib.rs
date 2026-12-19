@@ -10,13 +10,14 @@
 //! `ConPTY` input translation turns a raw `0x03` byte into a `CTRL_C_EVENT`
 //! addressed to the console's process group. Two failure modes are covered
 //! here: a child shell that inherited the "ignore `Ctrl+C`" flag never reacts
-//! to the event, so [`ensure_ctrl_c_delivery`] clears the flag in this process
+//! to the event, so `ensure_ctrl_c_delivery` clears the flag in this process
 //! before the child is spawned (the flag is inherited across `CreateProcess`);
 //! and a shell spawned with `CREATE_NEW_PROCESS_GROUP` ignores the synthesized
-//! event while a command runs, so [`send_console_interrupt`] attaches to the
+//! event while a command runs, so `send_console_interrupt` attaches to the
 //! child's console and signals its process group directly, the same approach
 //! used by mature terminal emulators. Kept separate from `bs-core` because
-//! that crate forbids `unsafe` code.
+//! that crate forbids `unsafe` code. The crate is empty on non-Windows hosts,
+//! so the module docs avoid intra-doc links that cannot resolve there.
 //!
 //! @since 14/12/2026
 //! @updated 14/12/2026
