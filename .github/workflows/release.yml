@@ -130,6 +130,7 @@ jobs:
                     prerelease=(--prerelease)
                   fi
                   gh release create "$TAG_NAME" \
+                    --repo "$GITHUB_REPOSITORY" \
                     dist/*.zip \
                     dist/*.tar.gz \
                     dist/*.sha256 \
