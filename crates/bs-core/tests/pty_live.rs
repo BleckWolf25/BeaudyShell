@@ -17,6 +17,7 @@
 //! @updated 14/12/2026
 
 // ---------- IMPORTS
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bs_core::{
@@ -30,6 +31,15 @@ const EVENT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Poll interval while draining backend events.
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+/// Serializes live sessions: interrupts attach the whole test process to the
+/// child console on Windows, which is unsafe while other sessions run.
+static LIVE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Takes the cross-test lock, recovering from a poisoned mutex after a failure.
+fn lock_live() -> MutexGuard<'static, ()> {
+    LIVE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 // ---------- TYPES
 /// Alternate-screen transitions observed from the `VT` stream.
@@ -150,6 +160,7 @@ fn wsl_available() -> bool {
 #[test]
 fn live_host_shell_executes_command_and_reports_exit_code_zero()
 -> Result<(), Box<dyn std::error::Error>> {
+    let _guard = lock_live();
     let backend = BackendTarget::default_for_host();
     let mut session = LiveSession::spawn(backend);
     session.run_command("echo pty-live-marker-123")?;
@@ -172,6 +183,7 @@ fn live_host_shell_executes_command_and_reports_exit_code_zero()
 #[test]
 fn live_host_shell_tui_pass_through_enters_alt_screen_and_forwards_bytes()
 -> Result<(), Box<dyn std::error::Error>> {
+    let _guard = lock_live();
     let backend = BackendTarget::default_for_host();
     let mut session = LiveSession::spawn(backend);
     let (enter, leave) = if session.backend.is_posix() {
@@ -205,6 +217,7 @@ fn live_host_shell_tui_pass_through_enters_alt_screen_and_forwards_bytes()
 #[test]
 fn live_wsl_distro_executes_command_and_reports_exit_code_zero()
 -> Result<(), Box<dyn std::error::Error>> {
+    let _guard = lock_live();
     if !wsl_available() {
         println!("skipping: no WSL distro installed on this host");
         return Ok(());
@@ -228,6 +241,7 @@ fn live_wsl_distro_executes_command_and_reports_exit_code_zero()
 // EDGE CASES
 #[test]
 fn live_host_shell_interrupt_stops_running_command() -> Result<(), Box<dyn std::error::Error>> {
+    let _guard = lock_live();
     let backend = BackendTarget::default_for_host();
     let mut session = LiveSession::spawn(backend);
     session
@@ -259,6 +273,7 @@ fn live_host_shell_interrupt_stops_running_command() -> Result<(), Box<dyn std::
 
 #[test]
 fn live_host_shell_exit_command_terminates_session() -> Result<(), Box<dyn std::error::Error>> {
+    let _guard = lock_live();
     let backend = BackendTarget::default_for_host();
     let mut session = LiveSession::spawn(backend);
     session.pool.send_command(&session.backend, "exit")?;

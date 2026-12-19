@@ -45,6 +45,14 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+/// Control-event handler that swallows events while an interrupt is forwarded.
+///
+/// Returns nonzero so Windows treats the event as handled and does not
+/// terminate this process.
+unsafe extern "system" fn swallow_control_event(_event: u32) -> i32 {
+    1
+}
+
 // ---------- FUNCTIONS
 /// Clears the inherited "ignore `Ctrl+C`" flag so spawned children receive it.
 ///
@@ -74,8 +82,15 @@ pub fn send_console_interrupt(child_pid: u32) -> bool {
     // only moves this process between consoles; the original console (when one
     // exists) is restored best-effort afterwards.
     unsafe {
+        // The forwarded event can also reach this process once it attaches to
+        // the child's console. Swallow it here so the host is never terminated
+        // by the interrupt it sends on the user's behalf.
+        let guarded = SetConsoleCtrlHandler(Some(swallow_control_event), 1) != 0;
         let had_console = GetConsoleWindow() != 0;
         if FreeConsole() == 0 {
+            if guarded {
+                let _ = SetConsoleCtrlHandler(Some(swallow_control_event), 0);
+            }
             if had_console {
                 let _ = AttachConsole(ATTACH_PARENT_PROCESS);
             }
@@ -87,6 +102,9 @@ pub fn send_console_interrupt(child_pid: u32) -> bool {
         } else {
             false
         };
+        if guarded {
+            let _ = SetConsoleCtrlHandler(Some(swallow_control_event), 0);
+        }
         let _ = FreeConsole();
         if had_console {
             let _ = AttachConsole(ATTACH_PARENT_PROCESS);
