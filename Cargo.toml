@@ -31,7 +31,7 @@ bytemuck = { version = "1", features = ["derive"] }
 cosmic-text = "0.19"
 dirs = "7"
 extism = "1.41"
-pollster = "0.4"
+pollster = "1.0"
 portable-pty = "0.9"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
