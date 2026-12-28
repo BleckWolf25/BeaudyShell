@@ -85,7 +85,7 @@ pub trait BackendDriver {
     /// Returns [`CoreError`] when writing to an active session fails.
     fn interrupt(&mut self, backend: &BackendTarget) -> Result<(), CoreError>;
 
-    /// Forwards raw keystroke bytes directly to an active alternate-screen `TUI`.
+    /// Forwards raw keystroke bytes directly to an active `TUI` or running interactive command.
     ///
     /// # Errors
     /// Returns [`CoreError`] when the target backend is not active or write fails.

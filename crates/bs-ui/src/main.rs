@@ -12,6 +12,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![deny(rustdoc::broken_intra_doc_links)]
+// Launch as a GUI app so Windows does not open a console window behind the cockpit.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 // ---------- IMPORTS
 use anyhow::Context;

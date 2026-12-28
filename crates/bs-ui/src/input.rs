@@ -93,8 +93,8 @@ pub struct TuiPointer {
 pub struct InputEnv<'a> {
     /// Mutable cockpit state machine.
     pub state: &'a mut CockpitState,
-    /// Active `PTY` pool for raw `TUI` forwarding and `SIGINT` interrupts.
-    pub pty_pool: &'a mut PortablePtyPool,
+    /// Active `PTY` driver for raw input forwarding and `SIGINT` interrupts.
+    pub pty_pool: &'a mut dyn BackendDriver,
     /// Current keyboard modifier flags.
     pub modifiers: ModifiersState,
 }
@@ -119,6 +119,13 @@ pub fn handle_key_press(
 
     if ctrl {
         return handle_ctrl_shortcut(env, logical_key, shift);
+    }
+
+    // While a command runs, keys answer its interactive prompts (`y/n`, `Read-Host`)
+    // instead of editing the cockpit prompt bar.
+    if env.state.is_running() {
+        forward_raw_tui_key(env.state, env.pty_pool, logical_key, text);
+        return InputOutcome::None;
     }
 
     if let Key::Named(named) = logical_key {
@@ -395,10 +402,10 @@ fn handle_ctrl_shortcut(env: &mut InputEnv<'_>, logical_key: &Key, shift: bool) 
     InputOutcome::None
 }
 
-/// Forwards raw keystrokes directly to the active `PTY` when an alternate-screen `TUI` is running.
+/// Forwards raw keystrokes directly to the active `PTY` for a running `TUI` or interactive command.
 fn forward_raw_tui_key(
     state: &CockpitState,
-    pty_pool: &mut PortablePtyPool,
+    pty_pool: &mut dyn BackendDriver,
     logical_key: &Key,
     text: Option<&str>,
 ) {
@@ -407,6 +414,7 @@ fn forward_raw_tui_key(
         Key::Named(NamedKey::Escape) => b"\x1b".to_vec(),
         Key::Named(NamedKey::Backspace) => b"\x7f".to_vec(),
         Key::Named(NamedKey::Tab) => b"\t".to_vec(),
+        Key::Named(NamedKey::Space) => b" ".to_vec(),
         Key::Named(NamedKey::ArrowUp) => b"\x1b[A".to_vec(),
         Key::Named(NamedKey::ArrowDown) => b"\x1b[B".to_vec(),
         Key::Named(NamedKey::ArrowRight) => b"\x1b[C".to_vec(),
@@ -514,7 +522,10 @@ pub const fn tui_mouse_button_code(button: winit::event::MouseButton) -> Option<
 // ---------- TESTS
 #[cfg(test)]
 mod tests {
-    use bs_core::{FakeClock, MouseReporting, MouseReportingMode, PortablePtyPool, PtySizeSpec};
+    use bs_core::{
+        BackendDriver, BackendEvent, BackendTarget, CoreError, FakeClock, MouseReporting,
+        MouseReportingMode, PortablePtyPool, PtySizeSpec,
+    };
     use std::sync::Arc;
 
     use super::{
@@ -651,6 +662,68 @@ mod tests {
         };
         assert!(matches!(outcome, InputOutcome::None));
         assert_eq!(state.prompt_text(), "hello ");
+        Ok(())
+    }
+
+    #[test]
+    fn forwards_typing_to_a_running_command_instead_of_the_prompt()
+    -> Result<(), Box<dyn std::error::Error>> {
+        struct RecordingDriver {
+            raw: Vec<(BackendTarget, Vec<u8>)>,
+        }
+        impl BackendDriver for RecordingDriver {
+            fn send_command(
+                &mut self,
+                _backend: &BackendTarget,
+                _command: &str,
+            ) -> Result<(), CoreError> {
+                Ok(())
+            }
+            fn interrupt(&mut self, _backend: &BackendTarget) -> Result<(), CoreError> {
+                Ok(())
+            }
+            fn send_raw_bytes(
+                &mut self,
+                backend: &BackendTarget,
+                bytes: &[u8],
+            ) -> Result<(), CoreError> {
+                self.raw.push((backend.clone(), bytes.to_vec()));
+                Ok(())
+            }
+            fn resize(&mut self, _size: PtySizeSpec) -> Result<(), CoreError> {
+                Ok(())
+            }
+            fn try_recv_event(&mut self) -> Option<BackendEvent> {
+                None
+            }
+            fn shutdown(&mut self) {}
+        }
+
+        let mut state = CockpitState::new(Arc::new(FakeClock::new(1_000)))?;
+        state.insert_str("Read-Host");
+        let dispatch = state.submit_command();
+        assert!(dispatch.is_some());
+        assert!(state.is_running());
+
+        let mut driver = RecordingDriver { raw: Vec::new() };
+        let mut env = InputEnv {
+            state: &mut state,
+            pty_pool: &mut driver,
+            modifiers: ModifiersState::empty(),
+        };
+        let _ = handle_key_press(&mut env, &Key::Character("y".into()), Some("y"));
+        let _ = handle_key_press(
+            &mut env,
+            &Key::Named(winit::keyboard::NamedKey::Enter),
+            None,
+        );
+
+        let backend = state.active_backend().clone();
+        assert_eq!(
+            driver.raw,
+            vec![(backend.clone(), b"y".to_vec()), (backend, b"\r".to_vec())]
+        );
+        assert_eq!(state.prompt_text(), "");
         Ok(())
     }
 

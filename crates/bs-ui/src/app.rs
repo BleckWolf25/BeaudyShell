@@ -519,7 +519,7 @@ impl BeaudyApp {
         let Some(text) = pull_system_clipboard() else {
             return;
         };
-        if self.state.alt_screen_active() {
+        if self.state.alt_screen_active() || self.state.is_running() {
             let _ = self
                 .pty_pool
                 .send_raw_bytes(self.state.active_backend(), text.as_bytes());
