@@ -27,9 +27,9 @@ accesskit.workspace = true
 accesskit_winit.workspace = true
 anyhow.workspace = true
 arboard.workspace = true
-bs-core = { path = "../bs-core", version = "1.0.0-alpha.1" }
-bs-intellisense = { path = "../bs-intellisense", version = "1.0.0-alpha.1" }
-bs-plugin = { path = "../bs-plugin", version = "1.0.0-alpha.1" }
+bs-core = { path = "../bs-core", version = "1.0.0-alpha.2" }
+bs-intellisense = { path = "../bs-intellisense", version = "1.0.0-alpha.2" }
+bs-plugin = { path = "../bs-plugin", version = "1.0.0-alpha.2" }
 bytemuck.workspace = true
 cosmic-text.workspace = true
 dirs.workspace = true

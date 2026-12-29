@@ -15,14 +15,14 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
 authors = ["BleckWolf25"]
 
 [workspace.dependencies]
-bs-win32 = { path = "crates/bs-win32", version = "1.0.0-alpha.1" }
+bs-win32 = { path = "crates/bs-win32", version = "1.0.0-alpha.2" }
 accesskit = "0.25"
 accesskit_winit = "0.34"
 anyhow = "1"

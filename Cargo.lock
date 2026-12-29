@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "bs-core"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "bs-win32",
  "portable-pty",
@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "bs-intellisense"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "bs-core",
  "dirs",
@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "bs-plugin"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "extism",
  "serde",
@@ -581,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "bs-ui"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "bs-win32"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 
 [[package]]
 name = "bumpalo"

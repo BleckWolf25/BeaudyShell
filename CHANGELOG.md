@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [1.0.0-alpha.2] - 29/12/2026
+
+### Fixed
+
+- **Interactive command prompts (`bs-ui`)**: keys typed while a command runs now go to the command instead of the prompt bar, so prompts like `y/n` or `Read-Host` respond. Copy-paste to the running command follows the same path, and `Space` is forwarded as raw input.
+- **Console window on Windows launch (`bs-ui`)**: `beaudyshell` now builds as a Windows GUI app, so no console window opens behind the cockpit.
+- **Host during forwarded Windows interrupts (`bs-win32`, `bs-core`)**: control events are swallowed while an interrupt is forwarded to a child, so the host is no longer at risk of `STATUS_CONTROL_C_EXIT`; live PTY tests run one at a time so their console attach/detach windows never overlap.
+- **Advisory in dependency audit (`deps`)**: updated `zbus` to `5.19.1` to fix `RUSTSEC-2026-0724`.
+
+### Changed
+
+- **Dependency and CI maintenance**: bumped `thiserror` to `2.0.24`, `toml` to `1.2.3`, `tracing` to `0.1.45`, `tracing-subscriber` to `0.3.24`, `pollster` to `1.0.3`, and `tree-sitter` to `0.27.3`, plus the `download-artifact`, `upload-artifact`, `setup-rust-toolchain`, and `zizmor-action` GitHub Actions.
+
 ## [1.0.0-alpha.1] - 19/12/2026
 
 ### Fixed
